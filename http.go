@@ -5,8 +5,6 @@ import (
 	"net/url"
 	"strings"
 	"time"
-
-	"github.com/saidey/decisions-laravel-go/redact"
 )
 
 type recordingTransport struct {
@@ -39,7 +37,7 @@ func (t *recordingTransport) RoundTrip(req *http.Request) (*http.Response, error
 	if err == nil && resp != nil {
 		status = resp.StatusCode
 	}
-	event := map[string]any{"t": "http", "method": req.Method, "url": redact.URL(req.URL.String(), true), "host": req.URL.Hostname(), "status": status, "ms": float64(time.Since(start)) / float64(time.Millisecond)}
+	event := map[string]any{"t": "http", "method": req.Method, "url": req.URL.String(), "host": req.URL.Hostname(), "status": status, "ms": float64(time.Since(start)) / float64(time.Millisecond)}
 	addTiming(event, req.Context(), start)
 	t.client.Record(req.Context(), event)
 	return resp, err

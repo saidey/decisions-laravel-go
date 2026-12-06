@@ -54,7 +54,7 @@ func (c *Client) CaptureError(ctx context.Context, err error) {
 			prefix = info.Main.Path
 		}
 	}
-	event := map[string]any{"t": wire.TypeException, "class": fmt.Sprintf("%T", err), "message": redact.Error(err.Error()), "trace_frames": make([]map[string]any, 0, len(frames)), "handled": false, "user": nil, "file": "", "line": 0}
+	event := map[string]any{"t": wire.TypeException, "class": fmt.Sprintf("%T", err), "message": err.Error(), "trace_frames": make([]map[string]any, 0, len(frames)), "handled": false, "user": nil, "file": "", "line": 0}
 	if u, ok := ctx.Value(userKey).(userIdentity); ok {
 		event["user"] = u.id
 		if c.cfg.UserDetails {

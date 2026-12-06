@@ -128,7 +128,8 @@ func (c *Client) applyPrivacy(m map[string]any, typ string) {
 		}
 	case wire.TypeCache:
 		if s, ok := m["key"].(string); ok {
-			m["key"] = redact.CacheKey(s, []byte(c.cfg.AppKey), c.cfg.Capture.CacheKeys, redact.CacheOptions{SessionPrefixes: c.cfg.Capture.SessionPrefixes})
+			store, _ := m["store"].(string)
+			m["key"] = redact.CacheKey(s, []byte(c.cfg.AppKey), c.cfg.Capture.CacheKeys, redact.CacheOptions{SessionPrefixes: c.cfg.Capture.SessionPrefixes, Store: store})
 		}
 	case wire.TypeHTTP:
 		if s, ok := m["url"].(string); ok {

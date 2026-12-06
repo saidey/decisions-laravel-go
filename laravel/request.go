@@ -62,10 +62,10 @@ func Middleware(c *decisions.Client, opts ...RequestOption) web.Middleware {
 		res := next(r)
 		end()
 		elapsed := float64(time.Since(started)) / float64(time.Millisecond)
-		path := redact.URL(r.URL.EscapedPath(), false)
+		path := r.URL.EscapedPath()
 		route := r.Route().URI
 		if route == "" {
-			route = path
+			route = redact.URL(path, false)
 		}
 		status := res.Status
 		if status == 0 {
@@ -73,9 +73,7 @@ func Middleware(c *decisions.Client, opts ...RequestOption) web.Middleware {
 		}
 		event := map[string]any{"t": "request", "method": r.Method, "route": route, "path": path, "status": status, "ms": elapsed, "started_at": float64(started.UnixNano()) / 1e9, "phases": decisions.PhasesFrom(ctx), "user": nil}
 		if payload != nil {
-			if safe, ok := redact.New(redact.Options{CapturePayloads: true, ScrubValues: true}).Value(map[string]any{"payload": payload}); ok {
-				event["payload"] = safe.(map[string]any)["payload"]
-			}
+			event["payload"] = payload
 		}
 		if o.user != nil {
 			if id, name, ok := o.user(ctx); ok {
