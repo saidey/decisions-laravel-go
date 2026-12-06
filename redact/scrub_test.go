@@ -42,17 +42,17 @@ func TestURLAndCache(t *testing.T) {
 		}
 	}
 	key := []byte("synthetic" + "salt")
-	a := CacheKey("orders:42", key, false)
-	if len(a) != len("orders:")+12 || a != CacheKey("orders:42", key, false) || a == CacheKey("orders:43", key, false) {
+	a := CacheKey("orders:42", key)
+	if len(a) != 12 || a != CacheKey("orders:42", key) || a == CacheKey("orders:43", key) {
 		t.Errorf("bad cache digest %q", a)
 	}
-	if CacheKey("orders:42", nil, false) != Marker {
+	if CacheKey("orders:42", nil) != Marker {
 		t.Error("empty key")
 	}
-	if CacheKey("orders:42", key, true) != "orders:42" {
-		t.Error("capture")
+	if CacheKey("orders:42", key) == "orders:42" {
+		t.Error("plaintext key")
 	}
-	if CacheKey(strings.Repeat("a", 40), key, true) == strings.Repeat("a", 40) {
+	if CacheKey(strings.Repeat("a", 40), key) == strings.Repeat("a", 40) {
 		t.Error("session exposed")
 	}
 }
@@ -185,27 +185,13 @@ func TestSQLReferenceAndPlaceholderWalking(t *testing.T) {
 	}
 }
 
-func TestCacheSessionConfiguration(t *testing.T) {
-	key := []byte("synthetic" + "salt")
-	for _, tc := range []struct {
-		name    string
-		option  CacheOptions
-		input   string
-		session bool
-	}{
-		{"cookie", CacheOptions{SessionPrefixes: []string{"custom-cookie:"}}, "custom-cookie:short", true},
-		{"prefix", CacheOptions{SessionPrefixes: []string{"custom-prefix:"}}, "custom-prefix:short", true},
-		{"case sensitive", CacheOptions{SessionPrefixes: []string{"custom:"}}, "CUSTOM:short", false},
-		{"store", CacheOptions{Store: "array", SessionStore: "array", SessionDriver: "redis"}, "short-session", true},
-		{"driver fallback", CacheOptions{Store: "redis", SessionDriver: "redis"}, "short-session", true},
-		{"database driver", CacheOptions{Store: "database", SessionDriver: "database"}, "short-session", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got := CacheKey(tc.input, key, true, tc.option)
-			if (got != tc.input) != tc.session {
-				t.Fatalf("got %q", got)
-			}
-		})
+func TestCacheKeysOpaque(t *testing.T) {
+	key := []byte("synthetic-salt")
+	for _, input := range []string{"short-id:metadata", "user:42", strings.Repeat("a", 40), "session:short-id"} {
+		got := CacheKey(input, key)
+		if len(got) != 12 || strings.Trim(got, "0123456789abcdef") != "" {
+			t.Fatalf("cache key is not opaque: %q", got)
+		}
 	}
 }
 
@@ -221,4 +207,11 @@ func FuzzSQL(f *testing.F) {
 			t.Fatal("secret leaked")
 		}
 	})
+}
+
+func TestURLQueryFieldParity(t *testing.T) {
+	got := URL("/path?postcode=123&sign=ok&code[x]=abc&new_password=abc", false)
+	if got != "/path?postcode=123&sign=ok&code[x]=[redacted]&new_password=[redacted]" {
+		t.Fatal(got)
+	}
 }

@@ -3,6 +3,7 @@ package wire
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"io"
 	"sync"
 	"time"
 )
@@ -13,16 +14,20 @@ var traceState struct {
 	random [10]byte
 }
 
-// NewTraceID returns a lowercase, time-ordered UUIDv7. It panics if the system random source fails.
-func NewTraceID() string {
+var traceRandom io.Reader = rand.Reader
+
+// NewTraceID returns a lowercase, time-ordered UUIDv7 or an entropy error.
+func NewTraceID() (string, error) {
 	traceState.Lock()
 	defer traceState.Unlock()
 	now := time.Now().UnixMilli()
 	if now > traceState.ms {
-		traceState.ms = now
-		if _, err := rand.Read(traceState.random[:]); err != nil {
-			panic(err)
+		var random [10]byte
+		if _, err := io.ReadFull(traceRandom, random[:]); err != nil {
+			return "", err
 		}
+		traceState.ms = now
+		traceState.random = random
 		traceState.random[0] &= 0x0f
 		traceState.random[2] &= 0x3f
 	} else {
@@ -64,5 +69,5 @@ func NewTraceID() string {
 	hex.Encode(out[19:23], id[8:10])
 	out[23] = '-'
 	hex.Encode(out[24:36], id[10:16])
-	return string(out[:])
+	return string(out[:]), nil
 }

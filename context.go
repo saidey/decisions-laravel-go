@@ -15,6 +15,7 @@ const (
 	phaseKey
 	userKey
 	clientKey
+	traceFailureKey
 )
 
 type traceState struct {
@@ -24,9 +25,15 @@ type traceState struct {
 	phases []wire.Phase
 }
 
+var newTraceID = wire.NewTraceID
+
 // WithTrace starts an isolated trace.
 func WithTrace(ctx context.Context) (context.Context, string) {
-	s := &traceState{id: wire.NewTraceID(), start: time.Now()}
+	id, err := newTraceID()
+	if err != nil {
+		return context.WithValue(ctx, traceFailureKey, true), ""
+	}
+	s := &traceState{id: id, start: time.Now()}
 	return context.WithValue(ctx, traceKey, s), s.id
 }
 
@@ -51,7 +58,10 @@ func ignoredTrace(ctx context.Context) bool {
 func WithPhase(ctx context.Context, name string) (context.Context, func()) {
 	s, _ := ctx.Value(traceKey).(*traceState)
 	start := time.Now()
-	id := wire.NewTraceID()
+	id, err := newTraceID()
+	if err != nil {
+		return context.WithValue(ctx, traceFailureKey, true), func() {}
+	}
 	var once sync.Once
 	end := func() {
 		once.Do(func() {

@@ -16,16 +16,16 @@ type Scrub struct {
 }
 
 var (
-	assignmentRE = regexp.MustCompile(`(?i)(?:['"][^'"\r\n]*['"]\s*=>|\$[a-z0-9_]+\s*=)\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')`)
-	pairRE       = regexp.MustCompile(`(?i)['"]?\b[a-z0-9_]*(?:password|secret|token|key|credential)[a-z0-9_]*\b[\s'"]*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;&)]+)`)
-	bearerRE     = regexp.MustCompile(`(?i)\bBearer\s+[a-z0-9._~+/-]+=*|\beyJ[a-z0-9_-]*\.[a-z0-9_-]+\.[a-z0-9_-]+\b`)
-	emailRE      = regexp.MustCompile("(?i)[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+\\.[a-z]{2,}")
-	uuidRE       = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-	shapeRE      = regexp.MustCompile(`(?i)[a-z0-9+/_-]{32,}={0,2}|\b(?:a[0-9]{6}|[a-z][0-9]{7})\b|\+?[0-9](?:[ -]?[0-9]){6,}`)
-	pathRiskRE   = regexp.MustCompile(`(?i)[a-z0-9_-]{24,}|bot[0-9]+:[^/]+`)
-	sensitiveRE  = regexp.MustCompile(`(?i)password|passwd|secret|token|key|credential|auth|signature|session|cookie|jwt|expires|sig|code|state|otp|pin|nonce`)
-	sessionRE    = regexp.MustCompile(`(?i)^[a-z0-9]{40}$`)
-	dateRE       = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
+	assignmentRE     = regexp.MustCompile(`(?i)(?:['"][^'"\r\n]*['"]\s*=>|\$[a-z0-9_]+\s*=)\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')`)
+	pairRE           = regexp.MustCompile(`(?i)['"]?\b[a-z0-9_]*(?:password|secret|token|key|credential)[a-z0-9_]*\b[\s'"]*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;&)]+)`)
+	bearerRE         = regexp.MustCompile(`(?i)\bBearer\s+[a-z0-9._~+/-]+=*|\beyJ[a-z0-9_-]*\.[a-z0-9_-]+\.[a-z0-9_-]+\b`)
+	emailRE          = regexp.MustCompile("(?i)[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+\\.[a-z]{2,}")
+	uuidRE           = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	shapeRE          = regexp.MustCompile(`(?i)[a-z0-9+/_-]{32,}={0,2}|\b(?:a[0-9]{6}|[a-z][0-9]{7})\b|\+?[0-9](?:[ -]?[0-9]){6,}`)
+	pathRiskRE       = regexp.MustCompile(`(?i)[a-z0-9_-]{24,}|bot[0-9]+:[^/]+`)
+	sensitiveRE      = regexp.MustCompile(`(?i)password|passwd|secret|token|key|credential|auth|signature|session|cookie|jwt|expires|sig|code|state|otp|pin|nonce`)
+	querySensitiveRE = regexp.MustCompile(`password|passwd|secret|token|key|credential|auth|signature|session|cookie|jwt`)
+	dateRE           = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
 )
 
 // Scrub masks sensitive values in s.
@@ -151,7 +151,9 @@ func URL(raw string, outgoing bool) string {
 			}
 			name := decode(kv[0], true)
 			value := decode(kv[1], true)
-			if outgoing || sensitiveRE.MatchString(name) || (!uuidRE.MatchString(value) && (pathRiskRE.MatchString(value) || (Scrub{}).Scrub(value) != value)) {
+			baseName, _, _ := strings.Cut(strings.ToLower(name), "[")
+			queryFields := map[string]bool{"password": true, "password_confirmation": true, "_token": true, "token": true, "secret": true, "api_key": true, "expires": true, "sig": true, "code": true, "state": true, "otp": true, "pin": true, "nonce": true}
+			if outgoing || queryFields[baseName] || querySensitiveRE.MatchString(strings.ToLower(name)) || (!uuidRE.MatchString(value) && (pathRiskRE.MatchString(value) || (Scrub{}).Scrub(value) != value)) {
 				params[i] = kv[0] + "=[redacted]"
 			}
 		}
@@ -160,56 +162,15 @@ func URL(raw string, outgoing bool) string {
 	return result
 }
 
-// CacheOptions describes session stores and prefixes.
-type CacheOptions struct {
-	// SessionPrefixes identifies additional session key prefixes.
-	SessionPrefixes []string
-	// Store is the cache store being inspected.
-	Store string
-	// SessionStore is the configured session cache store.
-	SessionStore string
-	// SessionDriver is the configured session driver.
-	SessionDriver string
-}
-
-// CacheKey protects session keys and defaults to a keyed, truncated digest.
-func CacheKey(key string, appKey []byte, capture bool, options ...CacheOptions) string {
-	session := sessionRE.MatchString(key) || strings.HasPrefix(strings.ToLower(key), "session:")
-	for _, option := range options {
-		store := option.SessionStore
-		if store == "" {
-			switch option.SessionDriver {
-			case "apc", "memcached", "redis", "dynamodb":
-				store = option.SessionDriver
-			}
-		}
-		session = session || (store != "" && option.Store == store)
-		for _, prefix := range option.SessionPrefixes {
-			session = session || (prefix != "" && strings.HasPrefix(key, prefix))
-		}
-	}
-	if capture && !session {
-		return (Scrub{}).Scrub(key)
-	}
+// CacheKey protects keys with a keyed, truncated digest.
+// Cache keys are fully opaque in v1; this intentionally differs from the PHP client, which keeps a prefix.
+func CacheKey(key string, appKey []byte) string {
 	if len(appKey) == 0 {
 		return Marker
 	}
-	prefix := ""
-	if !session {
-		if i := strings.IndexByte(key, ':'); i >= 0 {
-			prefix = key[:i]
-			if (Scrub{}).Scrub(prefix) != prefix {
-				prefix = ""
-			}
-		}
-	}
 	h := hmac.New(sha256.New, appKey)
 	_, _ = h.Write([]byte(key))
-	digest := fmt.Sprintf("%x", h.Sum(nil))[:12]
-	if prefix != "" {
-		return prefix + ":" + digest
-	}
-	return digest
+	return fmt.Sprintf("%x", h.Sum(nil))[:12]
 }
 
 // Error removes sensitive exception text, including stringified query exceptions.

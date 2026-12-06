@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/netip"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -78,7 +79,7 @@ func (r *Redactor) Value(v any) (out any, ok bool) {
 		}
 	}()
 	n := normalizer{r: r}
-	out, ok = n.value(reflect.ValueOf(v), 0, "", false, false)
+	out, ok = n.value(reflect.ValueOf(v), 0, "", false, false, false)
 	return
 }
 
@@ -100,7 +101,7 @@ type normalizer struct {
 	bytes int
 }
 
-func (n *normalizer) value(v reflect.Value, depth int, name string, log, scrub bool) (any, bool) {
+func (n *normalizer) value(v reflect.Value, depth int, name string, log, scrub, input bool) (any, bool) {
 	for derefs := 0; v.IsValid() && (v.Kind() == reflect.Interface || v.Kind() == reflect.Pointer); derefs++ {
 		if derefs > 100 {
 			return nil, false
@@ -157,11 +158,11 @@ func (n *normalizer) value(v reflect.Value, depth int, name string, log, scrub b
 			}
 			var item any
 			var ok bool
-			if n.r.names[lower] {
+			if n.r.names[lower] || (input && sensitiveField(lower)) {
 				item = Marker
 				ok = true
 			} else {
-				item, ok = n.value(iter.Value(), depth+1, lower, isLog, scrub || lower == "context" || lower == "source" || lower == "body" || lower == "payload")
+				item, ok = n.value(iter.Value(), depth+1, lower, isLog, scrub || lower == "context" || lower == "source" || (depth == 0 && (lower == "body" || lower == "payload")), input || (depth == 0 && (lower == "body" || lower == "payload")))
 			}
 			if !ok {
 				return nil, false
@@ -214,11 +215,11 @@ func (n *normalizer) value(v reflect.Value, depth int, name string, log, scrub b
 			if json.Unmarshal(b, &s) != nil {
 				return nil, false
 			}
-			return n.value(reflect.ValueOf(s), depth, name, log, scrub)
+			return n.value(reflect.ValueOf(s), depth, name, log, scrub, input)
 		}
 		out := make([]any, v.Len())
 		for i := 0; i < v.Len(); i++ {
-			item, ok := n.value(v.Index(i), depth+1, "", false, scrub)
+			item, ok := n.value(v.Index(i), depth+1, "", false, scrub, input)
 			if !ok {
 				return nil, false
 			}
@@ -243,7 +244,7 @@ func (n *normalizer) value(v reflect.Value, depth int, name string, log, scrub b
 		if dec.Decode(&obj) != nil {
 			return nil, false
 		}
-		return n.value(reflect.ValueOf(obj), depth, name, log, scrub)
+		return n.value(reflect.ValueOf(obj), depth, name, log, scrub, input)
 	case reflect.String:
 		s := v.String()
 		if !utf8.ValidString(s) {
@@ -287,3 +288,11 @@ func (n *normalizer) omit(s string) bool {
 	return (!o.CapturePayloads && (s == "body" || s == "payload")) || (!o.CaptureBindings && s == "bindings") || (!o.CaptureSource && s == "source") || (!o.CaptureUserDetails && (s == "user_name" || s == "user_email"))
 }
 func validIP(s string) bool { _, err := netip.ParseAddr(s); return err == nil }
+
+var inputSensitiveRE = regexp.MustCompile(`pass|pwd|secret|token|key|credential|auth|signature|session|cookie|jwt|card|cvv|cvc|iban|pin|otp|ssn|^cc|_cc|pan$|account|routing|recovery|code`)
+var identityFieldRE = regexp.MustCompile(`nationalid|passport|idnumber|idno|idcard|identitynumber|nic|tin|taxid|drivinglicence|drivinglicense|licencenumber|licensenumber`)
+var nonAlphanumericRE = regexp.MustCompile(`[^a-z0-9]`)
+
+func sensitiveField(name string) bool {
+	return inputSensitiveRE.MatchString(name) || identityFieldRE.MatchString(nonAlphanumericRE.ReplaceAllString(name, ""))
+}

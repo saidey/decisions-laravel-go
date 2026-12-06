@@ -95,7 +95,7 @@ func New(cfg Config, opts ...Option) (*Client, error) {
 }
 
 // Record captures a wire event struct or map[string]any without waiting for delivery.
-// Values must be bounded JSON data; custom marshalers are rejected.
+// Values are bounded and normalized without invoking custom marshalers.
 func (c *Client) Record(ctx context.Context, event any) {
 	if !c.cfg.Enabled {
 		return
@@ -107,20 +107,15 @@ func (c *Client) Record(ctx context.Context, event any) {
 		return
 	}
 	c.mu.Unlock()
+	if failed, _ := ctx.Value(traceFailureKey).(bool); failed {
+		c.dropped.Add(1)
+		return
+	}
 	if ignoredTrace(ctx) {
 		return
 	}
-	if !boundedEvent(event) {
-		c.dropped.Add(1)
-		return
-	}
-	raw, err := json.Marshal(event)
-	if err != nil {
-		c.dropped.Add(1)
-		return
-	}
-	var m map[string]any
-	if json.Unmarshal(raw, &m) != nil || m == nil {
+	m, ok := privacyWalk(event)
+	if !ok || m == nil {
 		c.dropped.Add(1)
 		return
 	}
