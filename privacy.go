@@ -2,6 +2,7 @@ package decisions
 
 import (
 	"encoding/json"
+	"net/url"
 	"reflect"
 	"regexp"
 	"strings"
@@ -167,9 +168,21 @@ func (c *Client) applyPrivacy(m map[string]any, typ string) {
 }
 
 func payloadExcluded(path string, patterns []string) bool {
-	path = strings.TrimLeft(path, "/")
+	path, _, _ = strings.Cut(path, "?")
+	path = strings.Trim(path, "/")
+	if path == "" {
+		path = "/"
+	}
+	var err error
+	path, err = url.PathUnescape(path)
+	if err != nil {
+		return true
+	}
 	for _, pattern := range patterns {
-		expr := "^" + strings.ReplaceAll(regexp.QuoteMeta(pattern), `\*`, `(?s:.*)`) + "$"
+		if pattern == path {
+			return true
+		}
+		expr := "^" + strings.ReplaceAll(regexp.QuoteMeta(pattern), `\*`, `(?s:.*)`) + `\z`
 		if matched, _ := regexp.MatchString(expr, path); matched {
 			return true
 		}

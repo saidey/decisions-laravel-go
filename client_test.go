@@ -318,6 +318,14 @@ func TestRequestPayloadExcept(t *testing.T) {
 		capture, excluded   bool
 	}{
 		{"wildcard probe", "/bank/transfer", "bank/*", true, true},
+		{"trailing slash", "/bank/transfer/", "bank/*", true, true},
+		{"encoded slash", "/bank%2Ftransfer", "bank/*", true, true},
+		{"encoded letter", "/bank/tr%61nsfer", "bank/*", true, true},
+		{"root", "/", "/", true, true},
+		{"empty pattern", "/", "", true, false},
+		{"leading slash pattern", "/bank/transfer", "/bank/*", true, false},
+		{"invalid escape", "/bank/%zz", "bank/*", true, true},
+		{"query ignored", "/bank/transfer?x=1", "bank/*", true, true},
 		{"exact", "/login", "login", true, true},
 		{"exact boundary", "/login2", "login", true, false},
 		{"case sensitive", "/Bank/transfer", "bank/*", true, false},
@@ -346,6 +354,32 @@ func TestRequestPayloadExcept(t *testing.T) {
 			_, present := got["payload"]
 			if present == tt.excluded {
 				t.Fatalf("payload present = %v: %s", present, records[0])
+			}
+		})
+	}
+}
+
+func TestPayloadExcluded(t *testing.T) {
+	for _, tt := range []struct {
+		path, pattern string
+		excluded      bool
+	}{
+		{"/bank/transfer/", "bank/*", true},
+		{"/bank%2Ftransfer", "bank/*", true},
+		{"/bank/tr%61nsfer", "bank/*", true},
+		{"/", "/", true},
+		{"/", "", false},
+		{"/bank/transfer", "/bank/*", false},
+		{"/Bank/transfer", "bank/*", false},
+		{"/bank/%zz", "bank/*", true},
+		{"/login", "login", true},
+		{"/login2", "login", false},
+		{"/anything", "*", true},
+		{"/login?next=/other", "login", true},
+	} {
+		t.Run(tt.path+" pattern="+tt.pattern, func(t *testing.T) {
+			if got := payloadExcluded(tt.path, []string{tt.pattern}); got != tt.excluded {
+				t.Fatalf("excluded = %v, want %v", got, tt.excluded)
 			}
 		})
 	}
