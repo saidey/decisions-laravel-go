@@ -14,9 +14,11 @@ Verdict: **BLOCK**. Security Engineer review is required for the P1 and P2 findi
 
 ## Verification
 
-- `GOCACHE=$HOME/code/decisions-laravel-go-wt/.gocache-laneA GOPROXY=off go test -race -count=3 ./...` — exit 0; runner reported **372 passed across 4 packages**, including repeated subtests. Existing transport tests started ephemeral loopback HTTP test servers; no external endpoint was contacted. This conflicts with the brief's no-services constraint and should be considered when assessing the gate.
-- `GOCACHE=$HOME/code/decisions-laravel-go-wt/.gocache-laneA GOPROXY=off go vet ./...` — exit 0, no diagnostics, 4 packages.
-- `GOCACHE=$HOME/code/decisions-laravel-go-wt/.gocache-laneA GOPROXY=off go list -deps .` — exit 0; root dependencies are the Go standard library and this module's own packages; standard-library vendored packages are included in the toolchain.
+`<local-cache>` denotes the local Go build cache directory supplied for this review.
+
+- `GOCACHE=<local-cache> GOPROXY=off go test -race -count=3 ./...` — exit 0; runner reported **372 passed across 4 packages**, including repeated subtests. Existing transport tests started ephemeral loopback HTTP test servers; no external endpoint was contacted. This conflicts with the brief's no-services constraint and should be considered when assessing the gate.
+- `GOCACHE=<local-cache> GOPROXY=off go vet ./...` — exit 0, no diagnostics, 4 packages.
+- `GOCACHE=<local-cache> GOPROXY=off go list -deps .` — exit 0; root dependencies are the Go standard library and this module's own packages; standard-library vendored packages are included in the toolchain.
 - Synthetic offline probe via `go run` — exit 0; confirmed unsafe transport formatting, message/context leakage, and cache-key leakage. The probe used a fake transport and synthetic values.
 - Hygiene: scanned all 46 tracked files for private-key markers, credential assignments, URLs, email addresses and long high-entropy-shaped literals; inspected matches. No credential or private hostname was identified; addresses were examples or test inputs. Automated eight-line normalized block comparison against the specified ingest implementation found no shared blocks. This is not proof of absence of all secrets or copied code. The MIT license matches the reference license.
 - Static review: HTTPS is required outside loopback by the default HTTP transport; redirects are refused, timeouts are configured, ack IDs are UUID-shaped and path-escaped, and regexes use Go's RE2 engine. The cache helper uses HMAC-SHA256 truncated to 12 hex characters and returns a marker for an empty key, but is not wired into recording. The UUIDv7 generator serializes generation under a mutex. The race suite does not establish all lifecycle or adversarial behavior.
