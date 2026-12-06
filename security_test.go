@@ -139,7 +139,7 @@ func TestSecurityFeedCapacityAndOverlap(t *testing.T) {
 		if r.Method == "GET" {
 			fetches++
 			mu.Unlock()
-			_ = json.NewEncoder(w).Encode(wire.Feed{Refresh: 60, Commands: []wire.Command{{ID: id, Type: "logout_user", User: json.RawMessage(`"user"`), IssuedAt: time.Now().Unix()}}})
+			_ = json.NewEncoder(w).Encode(wire.Feed{Refresh: 1, Commands: []wire.Command{{ID: id, Type: "logout_user", User: json.RawMessage(`"user"`), IssuedAt: time.Now().Unix()}}})
 			return
 		}
 		acks++
@@ -170,7 +170,7 @@ func TestSecurityFeedCapacityAndOverlap(t *testing.T) {
 		mu.Lock()
 		n := fetches
 		mu.Unlock()
-		if n >= 2 {
+		if n >= 3 {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -201,7 +201,7 @@ func TestSecurityFeedCapacityAndOverlap(t *testing.T) {
 		mu.Lock()
 		n := fetches
 		mu.Unlock()
-		if n > before {
+		if n >= before+2 {
 			break
 		}
 		if time.Now().After(deadline) {
