@@ -1,0 +1,121 @@
+package decisions
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/saidey/decisions-laravel-go/transport"
+	"github.com/saidey/decisions-laravel-go/wire"
+)
+
+func TestSecurityCaptureAndGates(t *testing.T) {
+	ctx := context.Background()
+	cfg := testConfig()
+	f := transport.NewFake()
+	c, _ := New(cfg, WithTransport(f))
+	before := runtime.NumGoroutine()
+	stop := StartSecurityFeed(ctx, c, SecurityHandlers{})
+	RecordFailedLogin(ctx, c, SecurityContext{}, "person@example.test")
+	stop()
+	if runtime.NumGoroutine() != before {
+		t.Fatal("disabled feed started a goroutine")
+	}
+	_ = c.Flush(ctx)
+	if len(f.Batches()) != 0 {
+		t.Fatal("disabled capture recorded")
+	}
+	_ = c.Close(ctx)
+	cfg.Security.Capture = true
+	f = transport.NewFake()
+	c, _ = New(cfg, WithTransport(f))
+	RecordFailedLogin(ctx, c, SecurityContext{Guard: "web"}, " Person@Example.Test ")
+	_ = c.Close(ctx)
+	raw, _ := json.Marshal(f.Batches())
+	mac := hmac.New(sha256.New, []byte(cfg.Token))
+	mac.Write([]byte("person@example.test"))
+	if strings.Contains(string(raw), "person@example.test") || !strings.Contains(string(raw), hex.EncodeToString(mac.Sum(nil))) {
+		t.Fatalf("hash missing or raw identifier present: %s", raw)
+	}
+}
+
+func TestSecurityFeed(t *testing.T) {
+	var mu sync.Mutex
+	acks := map[string]wire.Ack{}
+	calls := 0
+	now := time.Now().Unix()
+	ids := []string{"018f0000-0000-7000-8000-000000000001", "018f0000-0000-7000-8000-000000000002", "018f0000-0000-7000-8000-000000000003", "018f0000-0000-7000-8000-000000000004"}
+	done := make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" {
+			json.NewEncoder(w).Encode(wire.Feed{Refresh: 1, Blocks: []wire.Block{{Value: "192.0.2.0/24", ExpiresAt: now + 100}, {Value: "192.0.2.0/8", ExpiresAt: now + 100}, {Value: "bad", ExpiresAt: now + 100}}, Commands: []wire.Command{{ID: ids[0], Type: "logout_user", User: json.RawMessage(`"user"`), IssuedAt: now}, {ID: ids[1], Type: "unknown", IssuedAt: now}, {ID: ids[2], Type: "logout_user", IssuedAt: now - 601}, {ID: ids[3], Type: "disable_user", User: json.RawMessage(`"user"`), IssuedAt: now}}})
+			return
+		}
+		var a wire.Ack
+		_ = json.NewDecoder(r.Body).Decode(&a)
+		mu.Lock()
+		acks[strings.TrimPrefix(r.URL.Path, "/ingest/v1/security/commands/")] = a
+		if len(acks) == 4 {
+			select {
+			case done <- struct{}{}:
+			default:
+			}
+		}
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	tr, _ := transport.NewHTTP(server.URL, "synthetic")
+	cfg := testConfig()
+	cfg.Security.Enforce = true
+	c, _ := New(cfg, WithTransport(tr))
+	ctx, cancel := context.WithCancel(context.Background())
+	stop := StartSecurityFeed(ctx, c, SecurityHandlers{OnBlockIP: func(context.Context, string, time.Time) error { mu.Lock(); calls++; mu.Unlock(); return nil }, OnLogoutUser: func(context.Context, string) error { return nil }})
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("feed timeout")
+	}
+	time.Sleep(1200 * time.Millisecond)
+	cancel()
+	stop()
+	_ = c.Close(context.Background())
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 1 || acks[ids[0]].Status != "done" || acks[ids[1]].Result != "unsupported" || acks[ids[2]].Result != "stale" || acks[ids[3]].Result != "unsupported" {
+		t.Fatalf("calls %d acks %+v", calls, acks)
+	}
+}
+
+func TestSecurityFeedSlowServerCancellation(t *testing.T) {
+	entered := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { close(entered); <-r.Context().Done() }))
+	defer server.Close()
+	tr, _ := transport.NewHTTP(server.URL, "synthetic", transport.WithTimeout(time.Second))
+	cfg := testConfig()
+	cfg.Security.Enforce = true
+	c, _ := New(cfg, WithTransport(tr))
+	stop := StartSecurityFeed(context.Background(), c, SecurityHandlers{})
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("no request")
+	}
+	finished := make(chan struct{})
+	go func() { stop(); close(finished) }()
+	select {
+	case <-finished:
+	case <-time.After(time.Second):
+		t.Fatal("stop stalled")
+	}
+	_ = c.Close(context.Background())
+}
