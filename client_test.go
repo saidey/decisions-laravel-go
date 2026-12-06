@@ -691,3 +691,17 @@ func TestRecordTimestamps(t *testing.T) {
 		}
 	}
 }
+
+func TestOversizedJSONNumberDropped(t *testing.T) {
+	c, err := New(testConfig(), WithTransport(transport.NewFake()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close(context.Background())
+	number := json.Number(strings.Repeat("1", 1_000_000))
+	start := time.Now()
+	c.Record(context.Background(), map[string]any{"t": "log", "context": number})
+	if elapsed := time.Since(start); elapsed > time.Second || c.Dropped() != 1 {
+		t.Fatalf("elapsed %v dropped %d", elapsed, c.Dropped())
+	}
+}

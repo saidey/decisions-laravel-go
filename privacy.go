@@ -55,7 +55,8 @@ func privacyWalk(event any) (out map[string]any, ok bool) {
 			return nil, false
 		}
 		if v.Type() == reflect.TypeOf(json.Number("")) {
-			return json.Number(v.String()), true
+			budget -= v.Len()
+			return json.Number(v.String()), budget >= 0
 		}
 		if v.Type() == reflect.TypeOf(time.Time{}) && v.CanInterface() {
 			return v.Interface().(time.Time).Format(time.RFC3339Nano), true
