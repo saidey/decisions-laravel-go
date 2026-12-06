@@ -13,7 +13,9 @@ import (
 
 // SecurityContext supplies the auth guard and user identity for an explicit security event.
 // Applications must call the auth helpers because the framework has no auth events.
-// With security capture enabled, client IP addresses are sent unhashed for IP blocking;
+// With security capture enabled, valid client IP addresses on security and request
+// events are sent unhashed for IP blocking, matching PHP. Other event types mask
+// client identity fields more strictly than PHP;
 // identifiers and token keys are HMAC-hashed, matching the PHP client.
 type SecurityContext struct {
 	// Guard is the authentication guard.

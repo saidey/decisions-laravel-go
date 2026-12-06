@@ -475,6 +475,74 @@ func TestSecurityReviewPrivacy(t *testing.T) {
 	}
 }
 
+func TestClientIdentityPrivacy(t *testing.T) {
+	for _, capture := range []bool{false, true} {
+		for _, custom := range []bool{false, true} {
+			t.Run(fmt.Sprintf("capture=%v/custom=%v", capture, custom), func(t *testing.T) {
+				cfg := testConfig()
+				cfg.Security.Capture = capture
+				f := transport.NewFake()
+				opts := []Option{WithTransport(f)}
+				if custom {
+					opts = append(opts, WithRedactor(redact.New(redact.Options{Fields: []string{"ip"}, CaptureSecurity: capture})))
+				}
+				c, err := New(cfg, opts...)
+				if err != nil {
+					t.Fatal(err)
+				}
+				identity := map[string]any{"ip": "192.0.2.10", "ua": "agent", "user_agent": "agent", "client_ip": "192.0.2.10", "remote_addr": "192.0.2.10"}
+				c.Record(context.Background(), map[string]any{"t": "log", "ip": "192.0.2.10", "ua": "agent", "user_agent": "agent", "client_ip": "192.0.2.10", "remote_addr": "192.0.2.10", "context": identity})
+				c.Record(context.Background(), map[string]any{"t": "exception", "context": map[string]any{"client_ip": "192.0.2.10"}})
+				for _, typ := range []string{"request", "security"} {
+					c.Record(context.Background(), map[string]any{"t": typ, "ip": "2001:db8::10", "ua": "agent", "context": identity})
+				}
+				if err := c.Close(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+				records := f.Batches()[0].Records
+				if len(records) != 4 {
+					t.Fatalf("records: %d", len(records))
+				}
+				if strings.Contains(string(records[0]), "192.0.2.10") || strings.Contains(string(records[1]), "192.0.2.10") {
+					t.Fatal("raw IP in batch")
+				}
+				var log, exception map[string]any
+				if err := json.Unmarshal(records[0], &log); err != nil {
+					t.Fatal(err)
+				}
+				if err := json.Unmarshal(records[1], &exception); err != nil {
+					t.Fatal(err)
+				}
+				for key := range identity {
+					if log[key] != redact.Marker || log["context"].(map[string]any)[key] != redact.Marker {
+						t.Fatalf("%s: %v", key, log)
+					}
+				}
+				if exception["context"].(map[string]any)["client_ip"] != redact.Marker {
+					t.Fatal(exception)
+				}
+				for _, record := range records[2:] {
+					var event map[string]any
+					if err := json.Unmarshal(record, &event); err != nil {
+						t.Fatal(err)
+					}
+					if capture && event["ip"] != "2001:db8::10" {
+						t.Fatal(event)
+					}
+					if !capture && (event["ip"] != nil || event["ua"] != nil) {
+						t.Fatal(event)
+					}
+					for key := range identity {
+						if event["context"].(map[string]any)[key] != redact.Marker {
+							t.Fatal(event)
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestTraceEntropyFailureDropsRecords(t *testing.T) {
 	original := newTraceID
 	defer func() { newTraceID = original }()

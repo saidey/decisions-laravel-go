@@ -138,9 +138,14 @@ func (n *normalizer) value(v reflect.Value, depth int, name string, log, scrub, 
 			}
 		}
 		var ip string
+		var preserveUA bool
 		if depth == 0 && n.r.options.CaptureSecurity {
 			typ := v.MapIndex(reflect.ValueOf("t").Convert(v.Type().Key()))
 			raw := v.MapIndex(reflect.ValueOf("ip").Convert(v.Type().Key()))
+			if typ.IsValid() && typ.CanInterface() {
+				t, _ := typ.Interface().(string)
+				preserveUA = t == "request" || t == "security"
+			}
 			if typ.IsValid() && raw.IsValid() && typ.CanInterface() && raw.CanInterface() {
 				t, _ := typ.Interface().(string)
 				ip, _ = raw.Interface().(string)
@@ -158,7 +163,14 @@ func (n *normalizer) value(v reflect.Value, depth int, name string, log, scrub, 
 			}
 			var item any
 			var ok bool
-			if n.r.names[lower] || (input && sensitiveField(lower)) {
+			// Unlike PHP, client identity fields are masked for all event types,
+			// including nested fields. Only captured request/security IP and UA
+			// retain their existing top-level behavior.
+			identity := lower == "ip" || lower == "ua" || lower == "user_agent" || lower == "client_ip" || lower == "remote_addr"
+			if depth == 0 && lower == "ip" && preserveUA && iter.Value().Kind() == reflect.Interface && iter.Value().IsNil() {
+				identity = false
+			}
+			if n.r.names[lower] || (identity && !(depth == 0 && lower == "ua" && preserveUA)) || (input && sensitiveField(lower)) {
 				item = Marker
 				ok = true
 			} else {
