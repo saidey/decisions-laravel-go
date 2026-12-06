@@ -1,0 +1,13 @@
+{
+  "ms": 1,
+  "sql": "select 1",
+  "connection": null,
+  "connection_type": "sqlite",
+  "file": null,
+  "line": null,
+  "offset_ms": 0,
+  "phase_id": null,
+  "at": 1700000000.125,
+  "trace": "018bcfe5-6800-7000-8000-000000000001",
+  "t": "query"
+}

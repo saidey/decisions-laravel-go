@@ -1,0 +1,27 @@
+{
+  "method": "GET",
+  "route": null,
+  "path": "/items",
+  "status": 200,
+  "user": null,
+  "user_name": null,
+  "payload": {
+    "count": 1
+  },
+  "ip": null,
+  "ua": "synthetic",
+  "started_at": 1700000000,
+  "ms": 1.5,
+  "lifecycle_total_ms": null,
+  "phases": [
+    {
+      "id": "phase",
+      "name": "boot",
+      "offset_ms": 0,
+      "duration_ms": 1
+    }
+  ],
+  "at": 1700000000.125,
+  "trace": "018bcfe5-6800-7000-8000-000000000001",
+  "t": "request"
+}

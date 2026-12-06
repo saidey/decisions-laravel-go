@@ -1,0 +1,12 @@
+{
+  "ms": 1,
+  "method": "GET",
+  "host": "example.test",
+  "url": "https://example.test/path",
+  "status": 200,
+  "offset_ms": 0,
+  "phase_id": null,
+  "at": 1700000000.125,
+  "trace": "018bcfe5-6800-7000-8000-000000000001",
+  "t": "http"
+}

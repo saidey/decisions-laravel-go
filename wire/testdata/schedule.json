@@ -1,0 +1,11 @@
+{
+  "tasks": [
+    {
+      "command": "example:run",
+      "cron": "* * * * *",
+      "timezone": "UTC"
+    }
+  ],
+  "at": 1700000000.125,
+  "t": "schedule"
+}
