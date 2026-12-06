@@ -142,7 +142,7 @@ func TestWorkerJobsAndTraceIsolation(t *testing.T) {
 		}
 		typ := e["t"].(string)
 		if typ == "job" {
-			if e["class"] == "" || e["queue"] != "work" || e["attempt"] != float64(1) || (e["status"] != "ok" && e["status"] != "failed") {
+			if e["class"] == "" || e["queue"] != "work" || e["attempt"] != float64(1) || (e["status"] != "processed" && e["status"] != "failed") {
 				t.Fatal(e)
 			}
 		}

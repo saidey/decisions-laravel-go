@@ -46,7 +46,7 @@ func JobEvents(c *decisions.Client) func(context.Context, any) {
 			status := e.Outcome.String()
 			switch e.Outcome {
 			case queue.Succeeded:
-				status = "ok"
+				status = "processed"
 			case queue.Retrying:
 				status = "released"
 			}
