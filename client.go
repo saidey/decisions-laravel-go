@@ -328,3 +328,12 @@ func (c *Client) CaptureError(ctx context.Context, err error) {
 	}
 	c.Record(ctx, wire.Exception{Event: wire.Event{T: wire.TypeException}, Class: fmt.Sprintf("%T", err), Message: err.Error(), TraceFrames: []wire.TraceFrame{}})
 }
+
+// RequestCaptureConfig returns the request capture settings as an independent snapshot.
+func (c *Client) RequestCaptureConfig() (CaptureConfig, SecurityConfig, bool) {
+	capture := c.cfg.Capture
+	capture.PayloadExcept = append([]string(nil), capture.PayloadExcept...)
+	security := c.cfg.Security
+	security.WatchedModels = append([]string(nil), security.WatchedModels...)
+	return capture, security, c.cfg.UserDetails
+}
