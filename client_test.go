@@ -223,7 +223,7 @@ func (slowMarshaler) MarshalJSON() ([]byte, error) {
 func TestPrivacyRecording(t *testing.T) {
 	cfg := testConfig()
 	cfg.Capture.Payloads = true
-	cfg.Capture.PayloadExcept = []string{"account.secret", "items.*.private"}
+	cfg.Capture.PayloadExcept = []string{"account.secret", "items.*.private", "items.0.hidden"}
 	f := transport.NewFake()
 	c, err := New(cfg, WithTransport(f))
 	if err != nil {
@@ -235,7 +235,7 @@ func TestPrivacyRecording(t *testing.T) {
 		{"t": "log", "message": secret + " " + email, "context": map[string]any{"nested": email}},
 		{"t": "cache", "key": "session:abc"}, {"t": "http", "url": "https://example.invalid/path?q=visible"},
 		{"t": "query", "sql": "select * from x where name = ?", "bindings": []any{"visible"}},
-		{"t": "request", "payload": map[string]any{"account": map[string]any{"secret": "visible"}, "items": []any{map[string]any{"private": "visible"}}}},
+		{"t": "request", "payload": map[string]any{"account": map[string]any{"secret": "visible"}, "items": []any{map[string]any{"private": "visible", "hidden": "visible"}}}},
 		{"t": "exception", "message": "SQLSTATE[123] visible"},
 	}
 	for _, event := range events {

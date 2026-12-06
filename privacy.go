@@ -3,6 +3,7 @@ package decisions
 import (
 	"encoding/json"
 	"reflect"
+	"strconv"
 
 	"github.com/saidey/decisions-laravel-go/redact"
 	"github.com/saidey/decisions-laravel-go/wire"
@@ -155,10 +156,10 @@ func excludePayload(value any, patterns []string, prefix string) {
 			}
 		}
 	case []any:
-		for _, child := range v {
-			path := "*"
+		for i, child := range v {
+			path := strconv.Itoa(i)
 			if prefix != "" {
-				path = prefix + ".*"
+				path = prefix + "." + path
 			}
 			excludePayload(child, patterns, path)
 		}
