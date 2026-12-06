@@ -22,6 +22,7 @@ type Options struct {
 	ReplaceFields, ReplaceHeaders                                                        bool
 	CapturePayloads, CaptureBindings, CaptureSource, CaptureUserDetails, CaptureSecurity bool
 	Scrubber                                                                             Scrubber
+	ScrubValues                                                                          bool
 }
 
 // Redactor is safe for concurrent use when its Scrubber is safe for concurrent use.
@@ -32,6 +33,9 @@ type Redactor struct {
 
 // New constructs a redactor with the default sensitive names and any additional names.
 func New(options Options) *Redactor {
+	if options.ScrubValues && options.Scrubber == nil {
+		options.Scrubber = Scrub{Fields: options.Fields}
+	}
 	names := make(map[string]bool)
 	fields := []string{"password", "password_confirmation", "_token", "token", "secret", "api_key"}
 	headers := []string{"authorization", "cookie", "set-cookie", "x-csrf-token", "x-xsrf-token"}
