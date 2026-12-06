@@ -1,6 +1,8 @@
 package redact
 
 import (
+	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -148,4 +150,75 @@ func TestAssignmentsReference(t *testing.T) {
 			t.Errorf("not idempotent %q", got)
 		}
 	}
+}
+
+func TestSQLReferenceAndPlaceholderWalking(t *testing.T) {
+	secret := "short" + "value"
+	tests := []struct {
+		name, sql    string
+		values, want []any
+	}{
+		{"comparison", `select * from people where national_id = ? and user_id = ?`, []any{secret, 42}, []any{"[redacted]", 42}},
+		{"qualified columns", "select * from people where \"people\".\"passport_no\" = ? and `team_id` = ?", []any{secret, "team"}, []any{"[redacted]", "team"}},
+		{"list", `select * from people where tax_id in (?, ?) and id = ?`, []any{secret, secret, 7}, []any{"[redacted]", "[redacted]", 7}},
+		{"insert", `insert into people (national_id, name) values (?, ?)`, []any{secret, "ordinary"}, []any{"[redacted]", "ordinary"}},
+		{"rows and literal", `insert into people (name, passport) values ('literal ?', ?), (?, ?)`, []any{secret, "ordinary", secret}, []any{"[redacted]", "ordinary", "[redacted]"}},
+		{"insert expressions", `insert into people (name, passport) values (coalesce(?, ?), ?)`, []any{"first", "second", secret}, []any{"first", "second", "[redacted]"}},
+		{"update", `update people set name = ?, passport_number = ? where team_id = ?`, []any{"ordinary", secret, 7}, []any{"ordinary", "[redacted]", 7}},
+		{"custom", `update people set client_secret = ?, private_value = ?`, []any{secret, secret}, []any{"[redacted]", "[redacted]"}},
+		{"comments", "select '?' from people /* ? */ where passport = ? -- ?\n and name = ?", []any{secret, "ordinary"}, []any{"[redacted]", "ordinary"}},
+		{"unknown fails safe", `select ?, ?, ?, ?, ?`, []any{"ordinary", "A123456", "P1234567", "alice" + "@example.test", "INV-123456"}, []any{"[redacted]", "[redacted]", "[redacted]", "[redacted]", "[redacted]"}},
+		{"qualified insert and walker", "insert into `schema`.\"people\" (name, passport) values (?, ?) returning $$?$$, $tag$?$tag$, \"?\", `?`, ?? -- ?\n", []any{"visible", secret}, []any{"visible", "[redacted]"}},
+		{"quoted dotted identifier", `select * from people where "password.label" = ?`, []any{secret}, []any{"[redacted]"}},
+		{"unknown expression", `select coalesce(?, ?)`, []any{secret, secret}, []any{"[redacted]", "[redacted]"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gotSQL, got := SQL(tt.sql, tt.values, "scrub", SQLOptions{Fields: []string{"private_value"}})
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("bindings = %#v, want %#v", got, tt.want)
+			}
+			if strings.Contains(gotSQL, secret) {
+				t.Fatal("binding leaked")
+			}
+		})
+	}
+}
+
+func TestCacheSessionConfiguration(t *testing.T) {
+	key := []byte("synthetic" + "salt")
+	for _, tc := range []struct {
+		name    string
+		option  CacheOptions
+		input   string
+		session bool
+	}{
+		{"cookie", CacheOptions{SessionPrefixes: []string{"custom-cookie:"}}, "custom-cookie:short", true},
+		{"prefix", CacheOptions{SessionPrefixes: []string{"custom-prefix:"}}, "custom-prefix:short", true},
+		{"case sensitive", CacheOptions{SessionPrefixes: []string{"custom:"}}, "CUSTOM:short", false},
+		{"store", CacheOptions{Store: "array", SessionStore: "array", SessionDriver: "redis"}, "short-session", true},
+		{"driver fallback", CacheOptions{Store: "redis", SessionDriver: "redis"}, "short-session", true},
+		{"database driver", CacheOptions{Store: "database", SessionDriver: "database"}, "short-session", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := CacheKey(tc.input, key, true, tc.option)
+			if (got != tc.input) != tc.session {
+				t.Fatalf("got %q", got)
+			}
+		})
+	}
+}
+
+func FuzzSQL(f *testing.F) {
+	f.Add("plain")
+	f.Fuzz(func(t *testing.T, input string) {
+		secret := "synthetic" + "secret"
+		// Untrusted text stays inside a SQL literal, including after quote escaping.
+		literal := strings.ReplaceAll(strings.ReplaceAll(input, `\`, `\\`), `'`, `''`)
+		query := "insert into schema.people (note, password) values ('" + literal + "', ?)"
+		got, bindings := SQL(query, []any{secret}, "scrub")
+		if strings.Contains(got, secret) || strings.Contains(fmt.Sprint(bindings), secret) {
+			t.Fatal("secret leaked")
+		}
+	})
 }
