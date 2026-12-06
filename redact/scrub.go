@@ -1,0 +1,341 @@
+package redact
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"fmt"
+	"net/url"
+	"regexp"
+	"strings"
+)
+
+// Scrub applies value-shaped privacy heuristics.
+type Scrub struct {
+	Fields []string
+}
+
+var (
+	assignmentRE = regexp.MustCompile(`(?i)(?:['"][^'"\r\n]*['"]\s*=>|\$[a-z0-9_]+\s*=)\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')`)
+	pairRE       = regexp.MustCompile(`(?i)['"]?\b[a-z0-9_]*(?:password|secret|token|key|credential)[a-z0-9_]*\b[\s'"]*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;&)]+)`)
+	bearerRE     = regexp.MustCompile(`(?i)\bBearer\s+[a-z0-9._~+/-]+=*|\beyJ[a-z0-9_-]*\.[a-z0-9_-]+\.[a-z0-9_-]+\b`)
+	emailRE      = regexp.MustCompile("(?i)[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+\\.[a-z]{2,}")
+	uuidRE       = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	shapeRE      = regexp.MustCompile(`(?i)[a-z0-9+/_-]{32,}={0,2}|\b(?:a[0-9]{6}|[a-z][0-9]{7})\b|\+?[0-9](?:[ -]?[0-9]){6,}`)
+	pathRiskRE   = regexp.MustCompile(`(?i)[a-z0-9_-]{24,}|bot[0-9]+:[^/]+`)
+	sensitiveRE  = regexp.MustCompile(`(?i)password|passwd|secret|token|key|credential|auth|signature|session|cookie|jwt|expires|sig|code|state|otp|pin|nonce`)
+	sessionRE    = regexp.MustCompile(`(?i)^[a-z0-9]{40}$`)
+	dateRE       = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
+)
+
+func (scrubber Scrub) Scrub(s string) string {
+	if u, err := url.Parse(s); err == nil && u.Scheme != "" && u.Host != "" {
+		s = URL(s, false)
+	}
+	s = assignmentRE.ReplaceAllStringFunc(s, func(m string) string {
+		i := strings.IndexAny(m, "=:")
+		if i >= 0 {
+			name := strings.Trim(strings.TrimSpace(m[:i]), "\"'$")
+			sensitive := sensitiveRE.MatchString(name)
+			for _, field := range scrubber.Fields {
+				if strings.EqualFold(field, name) {
+					sensitive = true
+				}
+			}
+			if !sensitive {
+				return m
+			}
+		}
+		if i < 0 {
+			return Marker
+		}
+		j := strings.IndexAny(m[i+1:], "\"'")
+		if j < 0 {
+			return Marker
+		}
+		j += i + 1
+		return m[:j+1] + Marker + m[len(m)-1:]
+	})
+	s = pairRE.ReplaceAllStringFunc(s, func(m string) string {
+		i := strings.IndexAny(m, ":=")
+		if i >= 0 {
+			v := strings.TrimSpace(m[i+1:])
+			if v == "?" || strings.HasPrefix(v, ":") || strings.HasPrefix(v, ">") || strings.Contains(v, Marker) {
+				return m
+			}
+		}
+		return Marker
+	})
+	s = bearerRE.ReplaceAllString(s, Marker)
+	s = emailRE.ReplaceAllString(s, Marker)
+	// Preserve UUIDs and identifier/date boundaries while replacing token and phone shapes.
+	matches := shapeRE.FindAllStringIndex(s, -1)
+	var b strings.Builder
+	last := 0
+	for _, p := range matches {
+		start, end := p[0], p[1]
+		m := s[start:end]
+		before := start > 0 && (isWord(s[start-1]) || s[start-1] == '.' || s[start-1] == '-')
+		after := end < len(s) && (isWord(s[end]) || s[end] == '-' || (s[end] == '.' && end+1 < len(s) && s[end+1] >= '0' && s[end+1] <= '9'))
+		if before || after || dateRE.MatchString(m) || uuidRE.MatchString(m) {
+			continue
+		}
+		b.WriteString(s[last:start])
+		b.WriteString(Marker)
+		last = end
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+func isWord(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_'
+}
+func decode(s string, query bool) string {
+	for {
+		var next string
+		var err error
+		if query {
+			next, err = url.QueryUnescape(s)
+		} else {
+			next, err = url.PathUnescape(s)
+		}
+		if err != nil || next == s {
+			return s
+		}
+		s = next
+	}
+}
+
+// URL removes credentials and fragments and masks risky path and query values.
+func URL(raw string, outgoing bool) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return Marker
+	}
+	u.User = nil
+	u.Fragment = ""
+	u.RawFragment = ""
+	path := u.EscapedPath()
+	parts := strings.Split(path, "/")
+	for i, p := range parts {
+		d := decode(p, false)
+		if pathRiskRE.MatchString(d) || (Scrub{}).Scrub(d) != d {
+			parts[i] = "{redacted}"
+		}
+	}
+	path = strings.Join(parts, "/")
+	authority := ""
+	if u.Host != "" {
+		if u.Scheme != "" {
+			authority = u.Scheme + ":"
+		}
+		authority += "//" + u.Host
+	} else if u.Scheme != "" {
+		authority = u.Scheme + ":"
+	}
+	result := authority + path
+	if u.ForceQuery || u.RawQuery != "" {
+		params := strings.Split(u.RawQuery, "&")
+		for i, p := range params {
+			kv := strings.SplitN(p, "=", 2)
+			if outgoing && (Scrub{}).Scrub(decode(kv[0], true)) != decode(kv[0], true) {
+				params[i] = "[redacted]"
+				continue
+			}
+			if len(kv) < 2 || kv[1] == "" {
+				if outgoing && kv[0] != "" {
+					params[i] = "[redacted]"
+				}
+				continue
+			}
+			name := decode(kv[0], true)
+			value := decode(kv[1], true)
+			if outgoing || sensitiveRE.MatchString(name) || (!uuidRE.MatchString(value) && (pathRiskRE.MatchString(value) || (Scrub{}).Scrub(value) != value)) {
+				params[i] = kv[0] + "=[redacted]"
+			}
+		}
+		result += "?" + strings.Join(params, "&")
+	}
+	return result
+}
+
+// CacheKey protects session keys and defaults to a keyed, truncated digest.
+func CacheKey(key string, appKey []byte, capture bool) string {
+	session := sessionRE.MatchString(key) || strings.HasPrefix(strings.ToLower(key), "session:")
+	if capture && !session {
+		return (Scrub{}).Scrub(key)
+	}
+	if len(appKey) == 0 {
+		return Marker
+	}
+	prefix := ""
+	if !session {
+		if i := strings.IndexByte(key, ':'); i >= 0 {
+			prefix = key[:i]
+			if (Scrub{}).Scrub(prefix) != prefix {
+				prefix = ""
+			}
+		}
+	}
+	h := hmac.New(sha256.New, appKey)
+	_, _ = h.Write([]byte(key))
+	digest := fmt.Sprintf("%x", h.Sum(nil))[:12]
+	if prefix != "" {
+		return prefix + ":" + digest
+	}
+	return digest
+}
+
+// Error removes sensitive exception text, including stringified query exceptions.
+func Error(msg string) string {
+	if strings.Contains(strings.ToLower(msg), "sqlstate[") || (strings.Contains(msg, "(Connection: ") && strings.Contains(msg, "SQL: ")) {
+		return "Database query failed " + Marker
+	}
+	return (Scrub{}).Scrub(msg)
+}
+
+var columnRE = regexp.MustCompile(`(?i)([a-z_][a-z0-9_]*|"[^"]+"|` + "`[^`]+`" + `|\[[^]]+\])\s*(?:=|<>|!=|<=|>=|<|>|\blike)\s*\?`)
+var listRE = regexp.MustCompile(`(?i)([a-z_][a-z0-9_]*|"[^"]+"|` + "`[^`]+`" + `|\[[^]]+\])\s+(?:not\s+)?in\s*\(([^()]*)\)`)
+var insertRE = regexp.MustCompile(`(?i)\binsert(?:\s+or\s+\w+)?\s+into\s+[a-z0-9_]+\s*\(([^()]*)\)\s*values\s*`)
+var bindingSensitiveRE = regexp.MustCompile(`(?i)pass|pwd|secret|token|key|credential|auth|signature|session|cookie|jwt|card|cvv|cvc|iban|pin|otp|ssn|^cc|_cc|pan$|account|routing|recovery|code|national.?id|passport|id.?number|id.?no|id.?card|identity.?number|nic|tin|tax.?id|driving.?licen[cs]e|licen[cs]e.?number`)
+
+// SQL drops bindings by default. Modes "mask" and "scrub" enable interpolation.
+func SQL(sql string, bindings []any, mode string) (string, []any) {
+	if mode != "mask" && mode != "scrub" {
+		return sql, nil
+	}
+	out := append([]any(nil), bindings...)
+	// Blank literals and comments so their question marks do not shift binding indices.
+	clean := []byte(sql)
+	for i := 0; i < len(clean); i++ {
+		start := i
+		if clean[i] == '\'' {
+			i++
+			for i < len(clean) {
+				if clean[i] == '\'' {
+					if i+1 < len(clean) && clean[i+1] == '\'' {
+						i += 2
+						continue
+					}
+					break
+				}
+				if clean[i] == '\\' && i+1 < len(clean) {
+					i++
+				}
+				i++
+			}
+		} else if i+1 < len(clean) && clean[i] == '-' && clean[i+1] == '-' {
+			i += 2
+			for i < len(clean) && clean[i] != '\n' {
+				i++
+			}
+			i--
+		} else if i+1 < len(clean) && clean[i] == '/' && clean[i+1] == '*' {
+			i += 2
+			for i+1 < len(clean) && (clean[i] != '*' || clean[i+1] != '/') {
+				i++
+			}
+			i++
+		} else {
+			continue
+		}
+		if i >= len(clean) {
+			i = len(clean) - 1
+		}
+		for j := start; j <= i; j++ {
+			clean[j] = ' '
+		}
+	}
+	text := string(clean)
+	sensitive := map[int]bool{}
+	for _, loc := range columnRE.FindAllStringSubmatchIndex(text, -1) {
+		idx := strings.Count(text[:loc[1]-1], "?")
+		if bindingSensitiveRE.MatchString(text[loc[2]:loc[3]]) {
+			sensitive[idx] = true
+		}
+	}
+	for _, loc := range listRE.FindAllStringSubmatchIndex(text, -1) {
+		if bindingSensitiveRE.MatchString(text[loc[2]:loc[3]]) {
+			for j := loc[4]; j < loc[5]; j++ {
+				if text[j] == '?' {
+					sensitive[strings.Count(text[:j], "?")] = true
+				}
+			}
+		}
+	}
+	if loc := insertRE.FindStringSubmatchIndex(text); loc != nil {
+		names := strings.Split(text[loc[2]:loc[3]], ",")
+		depth, pos := 0, 0
+		for j := loc[1]; j < len(text); j++ {
+			switch text[j] {
+			case '(':
+				depth++
+			case ')':
+				depth--
+			case ',':
+				if depth == 1 {
+					pos++
+				} else if depth == 0 {
+					pos = 0
+				}
+			case '?':
+				if depth > 0 && pos < len(names) && bindingSensitiveRE.MatchString(names[pos]) {
+					sensitive[strings.Count(text[:j], "?")] = true
+				}
+			default:
+				if depth == 0 && text[j] != ' ' && text[j] != '\n' && text[j] != '\t' && text[j] != '\r' {
+					j = len(text)
+				}
+			}
+		}
+	}
+
+	for i, v := range out {
+		if s, ok := v.(string); ok {
+			if mode == "mask" {
+				out[i] = "?"
+			} else if sensitive[i] || strings.HasPrefix(s, "$2a$") || strings.HasPrefix(s, "$2b$") || strings.HasPrefix(s, "$argon2") {
+				out[i] = "[redacted]"
+			} else {
+				out[i] = (Scrub{}).Scrub(s)
+			}
+		}
+	}
+	var b strings.Builder
+	index := 0
+	quoted := false
+	for i := 0; i < len(sql); i++ {
+		c := sql[i]
+		if c == '\'' {
+			b.WriteByte(c)
+			if quoted && i+1 < len(sql) && sql[i+1] == '\'' {
+				i++
+				b.WriteByte(sql[i])
+				continue
+			}
+			quoted = !quoted
+			continue
+		}
+		if c == '?' && !quoted && clean[i] == '?' && index < len(out) {
+			b.WriteString(sqlValue(out[index]))
+			index++
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return b.String(), out
+}
+func sqlValue(v any) string {
+	switch x := v.(type) {
+	case nil:
+		return "null"
+	case string:
+		return "'" + strings.ReplaceAll(x, "'", "''") + "'"
+	case bool:
+		if x {
+			return "1"
+		}
+		return "0"
+	default:
+		return fmt.Sprint(v)
+	}
+}
