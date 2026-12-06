@@ -294,3 +294,20 @@ func TestQueryMaskRecording(t *testing.T) {
 		t.Fatal(b)
 	}
 }
+
+func TestWireQueryAndSessionPrefix(t *testing.T) {
+	cfg := testConfig()
+	cfg.Capture.CacheKeys = true
+	cfg.Capture.SessionPrefixes = []string{"custom:"}
+	cfg.Capture.Bindings = true
+	cfg.Capture.BindingStrings = "mask"
+	f := transport.NewFake()
+	c, _ := New(cfg, WithTransport(f))
+	c.Record(context.Background(), wire.Query{Event: wire.Event{T: wire.TypeQuery}, SQL: "select * from x where name = ?", Bindings: []any{"visible"}})
+	c.Record(context.Background(), wire.Cache{Event: wire.Event{T: wire.TypeCache}, Key: "custom:visible"})
+	c.Close(context.Background())
+	records := f.Batches()[0].Records
+	if len(records) != 2 || strings.Contains(string(records[0]), "visible") || !strings.Contains(string(records[1]), "[REDACTED]") {
+		t.Fatalf("%s", records)
+	}
+}

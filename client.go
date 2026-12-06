@@ -92,7 +92,8 @@ func New(cfg Config, opts ...Option) (*Client, error) {
 	return c, nil
 }
 
-// Record captures a wire event without waiting for delivery.
+// Record captures a wire event struct or map[string]any without waiting for delivery.
+// Values must be bounded JSON data; custom marshalers are rejected.
 func (c *Client) Record(ctx context.Context, event any) {
 	if !c.cfg.Enabled {
 		return
