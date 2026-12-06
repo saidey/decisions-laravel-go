@@ -1,0 +1,24 @@
+{
+  "class": "ExampleError",
+  "message": "failure",
+  "file": "app/main.php",
+  "line": 7,
+  "trace_frames": [
+    {
+      "file": "app/main.php",
+      "line": null,
+      "function": "run",
+      "in_app": true,
+      "source": {
+        "7": "throw"
+      }
+    }
+  ],
+  "handled": false,
+  "user": null,
+  "user_name": null,
+  "user_email": "person@example.test",
+  "at": 1700000000.125,
+  "trace": "018bcfe5-6800-7000-8000-000000000001",
+  "t": "exception"
+}
