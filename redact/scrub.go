@@ -159,8 +159,26 @@ func URL(raw string, outgoing bool) string {
 }
 
 // CacheKey protects session keys and defaults to a keyed, truncated digest.
-func CacheKey(key string, appKey []byte, capture bool) string {
+type CacheOptions struct {
+	SessionPrefixes                    []string
+	Store, SessionStore, SessionDriver string
+}
+
+func CacheKey(key string, appKey []byte, capture bool, options ...CacheOptions) string {
 	session := sessionRE.MatchString(key) || strings.HasPrefix(strings.ToLower(key), "session:")
+	for _, option := range options {
+		store := option.SessionStore
+		if store == "" {
+			switch option.SessionDriver {
+			case "apc", "memcached", "redis", "dynamodb":
+				store = option.SessionDriver
+			}
+		}
+		session = session || (store != "" && option.Store == store)
+		for _, prefix := range option.SessionPrefixes {
+			session = session || (prefix != "" && strings.HasPrefix(key, prefix))
+		}
+	}
 	if capture && !session {
 		return (Scrub{}).Scrub(key)
 	}
@@ -193,76 +211,143 @@ func Error(msg string) string {
 	return (Scrub{}).Scrub(msg)
 }
 
-var columnRE = regexp.MustCompile(`(?i)([a-z_][a-z0-9_]*|"[^"]+"|` + "`[^`]+`" + `|\[[^]]+\])\s*(?:=|<>|!=|<=|>=|<|>|\blike)\s*\?`)
-var listRE = regexp.MustCompile(`(?i)([a-z_][a-z0-9_]*|"[^"]+"|` + "`[^`]+`" + `|\[[^]]+\])\s+(?:not\s+)?in\s*\(([^()]*)\)`)
-var insertRE = regexp.MustCompile(`(?i)\binsert(?:\s+or\s+\w+)?\s+into\s+[a-z0-9_]+\s*\(([^()]*)\)\s*values\s*`)
+const sqlIdentifier = `(?:[a-z_][a-z0-9_$]*|"[^"]+"|` + "`[^`]+`" + `|\[[^]]+\])`
+const sqlColumn = sqlIdentifier + `(?:\s*\.\s*` + sqlIdentifier + `)*`
+
+var columnRE = regexp.MustCompile(`(?i)(` + sqlColumn + `)\s*(?:=|<>|!=|<=|>=|<|>|(?:not\s+)?like)\s*(\?)`)
+var listRE = regexp.MustCompile(`(?i)(` + sqlColumn + `)\s+(?:not\s+)?in\s*\(([^()]*)\)`)
+var insertRE = regexp.MustCompile(`(?i)\binsert(?:\s+or\s+\w+)?\s+into\s+` + sqlColumn + `\s*\(([^()]*)\)\s*values\s*`)
 var bindingSensitiveRE = regexp.MustCompile(`(?i)pass|pwd|secret|token|key|credential|auth|signature|session|cookie|jwt|card|cvv|cvc|iban|pin|otp|ssn|^cc|_cc|pan$|account|routing|recovery|code|national.?id|passport|id.?number|id.?no|id.?card|identity.?number|nic|tin|tax.?id|driving.?licen[cs]e|licen[cs]e.?number`)
 
-// SQL drops bindings by default. Modes "mask" and "scrub" enable interpolation.
-func SQL(sql string, bindings []any, mode string) (string, []any) {
-	if mode != "mask" && mode != "scrub" {
-		return sql, nil
-	}
-	out := append([]any(nil), bindings...)
-	// Blank literals and comments so their question marks do not shift binding indices.
+// sqlSkeleton preserves offsets and identifiers while hiding non-placeholder question marks.
+func sqlSkeleton(sql string) string {
 	clean := []byte(sql)
-	for i := 0; i < len(clean); i++ {
+	blank := func(start, end int, identifier bool) {
+		for j := start; j < end; j++ {
+			if !identifier || clean[j] == '?' {
+				clean[j] = ' '
+			}
+		}
+	}
+	for i := 0; i < len(sql); {
 		start := i
-		if clean[i] == '\'' {
+		switch {
+		case sql[i] == '\'' || sql[i] == '"' || sql[i] == '`' || sql[i] == '[':
+			quote := sql[i]
+			end := quote
+			if quote == '[' {
+				end = ']'
+			}
 			i++
-			for i < len(clean) {
-				if clean[i] == '\'' {
-					if i+1 < len(clean) && clean[i+1] == '\'' {
-						i += 2
+			for i < len(sql) {
+				if sql[i] == '\\' && i+1 < len(sql) {
+					i += 2
+					continue
+				}
+				if sql[i] == end {
+					i++
+					if i < len(sql) && sql[i] == end {
+						i++
 						continue
 					}
 					break
 				}
-				if clean[i] == '\\' && i+1 < len(clean) {
-					i++
+				i++
+			}
+			blank(start, i, quote != '\'')
+		case i+1 < len(sql) && sql[i:i+2] == "--":
+			i += 2
+			for i < len(sql) && sql[i] != '\n' && sql[i] != '\r' {
+				i++
+			}
+			blank(start, i, false)
+		case i+1 < len(sql) && sql[i:i+2] == "/*":
+			i += 2
+			for i+1 < len(sql) && sql[i:i+2] != "*/" {
+				i++
+			}
+			if i+1 < len(sql) {
+				i += 2
+			} else {
+				i = len(sql)
+			}
+			blank(start, i, false)
+		case i+1 < len(sql) && sql[i:i+2] == "??":
+			i += 2
+			blank(start, i, false)
+		case sql[i] == '$':
+			j := i + 1
+			for j < len(sql) && (isWord(sql[j])) {
+				j++
+			}
+			if j < len(sql) && sql[j] == '$' {
+				delim := sql[i : j+1]
+				if k := strings.Index(sql[j+1:], delim); k >= 0 {
+					i = j + 1 + k + len(delim)
+				} else {
+					i = len(sql)
 				}
+				blank(start, i, false)
+			} else {
 				i++
 			}
-		} else if i+1 < len(clean) && clean[i] == '-' && clean[i+1] == '-' {
-			i += 2
-			for i < len(clean) && clean[i] != '\n' {
-				i++
-			}
-			i--
-		} else if i+1 < len(clean) && clean[i] == '/' && clean[i+1] == '*' {
-			i += 2
-			for i+1 < len(clean) && (clean[i] != '*' || clean[i+1] != '/') {
-				i++
-			}
+		default:
 			i++
-		} else {
-			continue
-		}
-		if i >= len(clean) {
-			i = len(clean) - 1
-		}
-		for j := start; j <= i; j++ {
-			clean[j] = ' '
 		}
 	}
-	text := string(clean)
-	sensitive := map[int]bool{}
-	for _, loc := range columnRE.FindAllStringSubmatchIndex(text, -1) {
-		idx := strings.Count(text[:loc[1]-1], "?")
-		if bindingSensitiveRE.MatchString(text[loc[2]:loc[3]]) {
-			sensitive[idx] = true
+	return string(clean)
+}
+
+type SQLOptions struct{ Fields []string }
+
+// SQL drops bindings by default. Modes "mask" and "scrub" enable interpolation.
+func SQL(sql string, bindings []any, mode string, options ...SQLOptions) (string, []any) {
+	if mode != "mask" && mode != "scrub" {
+		return sql, nil
+	}
+	out := append([]any(nil), bindings...)
+	text := sqlSkeleton(sql)
+	positions := make([]int, 0)
+	indices := make(map[int]int)
+	for i := range text {
+		if text[i] == '?' {
+			indices[i] = len(positions)
+			positions = append(positions, i)
 		}
+	}
+	mapped := make([]bool, len(positions))
+	sensitive := make([]bool, len(positions))
+	mark := func(offset int, name string) {
+		idx, ok := indices[offset]
+		if !ok {
+			return
+		}
+		original := name
+		name = strings.Trim(strings.TrimSpace(name), "\"`[]")
+		if dot := strings.LastIndex(name, "."); dot >= 0 {
+			name = strings.Trim(strings.TrimSpace(name[dot+1:]), "\"`[]")
+		}
+		mapped[idx] = true
+		sensitive[idx] = sensitive[idx] || bindingSensitiveRE.MatchString(original)
+		for _, option := range options {
+			for _, field := range option.Fields {
+				if strings.EqualFold(name, field) || strings.EqualFold(strings.Trim(strings.TrimSpace(original), "\"`[]"), field) {
+					sensitive[idx] = true
+				}
+			}
+		}
+	}
+	for _, loc := range columnRE.FindAllStringSubmatchIndex(text, -1) {
+		mark(loc[4], text[loc[2]:loc[3]])
 	}
 	for _, loc := range listRE.FindAllStringSubmatchIndex(text, -1) {
-		if bindingSensitiveRE.MatchString(text[loc[2]:loc[3]]) {
-			for j := loc[4]; j < loc[5]; j++ {
-				if text[j] == '?' {
-					sensitive[strings.Count(text[:j], "?")] = true
-				}
+		for j := loc[4]; j < loc[5]; j++ {
+			if text[j] == '?' {
+				mark(j, text[loc[2]:loc[3]])
 			}
 		}
 	}
-	if loc := insertRE.FindStringSubmatchIndex(text); loc != nil {
+	for _, loc := range insertRE.FindAllStringSubmatchIndex(text, -1) {
 		names := strings.Split(text[loc[2]:loc[3]], ",")
 		depth, pos := 0, 0
 		for j := loc[1]; j < len(text); j++ {
@@ -271,6 +356,9 @@ func SQL(sql string, bindings []any, mode string) (string, []any) {
 				depth++
 			case ')':
 				depth--
+				if depth < 0 {
+					j = len(text)
+				}
 			case ',':
 				if depth == 1 {
 					pos++
@@ -278,22 +366,21 @@ func SQL(sql string, bindings []any, mode string) (string, []any) {
 					pos = 0
 				}
 			case '?':
-				if depth > 0 && pos < len(names) && bindingSensitiveRE.MatchString(names[pos]) {
-					sensitive[strings.Count(text[:j], "?")] = true
+				if depth > 0 && pos < len(names) {
+					mark(j, names[pos])
 				}
 			default:
-				if depth == 0 && text[j] != ' ' && text[j] != '\n' && text[j] != '\t' && text[j] != '\r' {
+				if depth == 0 && !strings.ContainsRune(" \t\r\n", rune(text[j])) {
 					j = len(text)
 				}
 			}
 		}
 	}
-
 	for i, v := range out {
 		if s, ok := v.(string); ok {
 			if mode == "mask" {
 				out[i] = "?"
-			} else if sensitive[i] || strings.HasPrefix(s, "$2a$") || strings.HasPrefix(s, "$2b$") || strings.HasPrefix(s, "$argon2") {
+			} else if i >= len(mapped) || !mapped[i] || sensitive[i] || strings.HasPrefix(s, "$2a$") || strings.HasPrefix(s, "$2b$") || strings.HasPrefix(s, "$2x$") || strings.HasPrefix(s, "$2y$") || strings.HasPrefix(s, "$argon2") {
 				out[i] = "[redacted]"
 			} else {
 				out[i] = (Scrub{}).Scrub(s)
@@ -301,27 +388,16 @@ func SQL(sql string, bindings []any, mode string) (string, []any) {
 		}
 	}
 	var b strings.Builder
-	index := 0
-	quoted := false
-	for i := 0; i < len(sql); i++ {
-		c := sql[i]
-		if c == '\'' {
-			b.WriteByte(c)
-			if quoted && i+1 < len(sql) && sql[i+1] == '\'' {
-				i++
-				b.WriteByte(sql[i])
-				continue
-			}
-			quoted = !quoted
-			continue
+	last := 0
+	for index, pos := range positions {
+		if index >= len(out) {
+			break
 		}
-		if c == '?' && !quoted && clean[i] == '?' && index < len(out) {
-			b.WriteString(sqlValue(out[index]))
-			index++
-			continue
-		}
-		b.WriteByte(c)
+		b.WriteString(sql[last:pos])
+		b.WriteString(sqlValue(out[index]))
+		last = pos + 1
 	}
+	b.WriteString(sql[last:])
 	return b.String(), out
 }
 func sqlValue(v any) string {
