@@ -2,6 +2,7 @@ package decisions
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"math/rand"
 	"net/netip"
@@ -29,12 +30,55 @@ type securityTransport interface {
 	Ack(context.Context, string, wire.Ack) error
 }
 type securityOutcome struct {
-	ack     wire.Ack
-	expires time.Time
+	ack      wire.Ack
+	expires  time.Time
+	inflight bool
+}
+
+// Outcomes are shared by feed loops in this process and bounded globally.
+type securityCommandKey struct {
+	project [32]byte
+	id      string
+}
+
+func securityKey(c *Client, id string) securityCommandKey {
+	return securityCommandKey{sha256.Sum256([]byte(c.cfg.URL + "\x00" + c.cfg.Token)), id}
+}
+
+var securitySeen = struct {
+	sync.Mutex
+	commands map[securityCommandKey]securityOutcome
+}{commands: make(map[securityCommandKey]securityOutcome)}
+
+func reserveSecurityCommand(c *Client, id string, now time.Time) (securityOutcome, bool, bool) {
+	securitySeen.Lock()
+	defer securitySeen.Unlock()
+	for k, v := range securitySeen.commands {
+		if !v.inflight && !v.expires.After(now) {
+			delete(securitySeen.commands, k)
+		}
+	}
+	key := securityKey(c, id)
+	if v, ok := securitySeen.commands[key]; ok {
+		return v, false, true
+	}
+	if len(securitySeen.commands) >= 4096 {
+		return securityOutcome{}, false, false
+	}
+	securitySeen.commands[key] = securityOutcome{inflight: true}
+	return securityOutcome{}, true, false
+}
+
+func finishSecurityCommand(c *Client, id string, ack wire.Ack, now time.Time) {
+	securitySeen.Lock()
+	defer securitySeen.Unlock()
+	securitySeen.commands[securityKey(c, id)] = securityOutcome{ack: ack, expires: now.Add(900 * time.Second)}
 }
 
 // StartSecurityFeed starts a cancellable, serial feed loop when enforcement is enabled.
 // stop cancels the loop and waits for its in-flight request and callbacks to return.
+// Deduplication is per process; callbacks must be idempotent because another process
+// or a restart can repeat a command whose acknowledgement failed.
 func StartSecurityFeed(ctx context.Context, c *Client, handlers SecurityHandlers) (stop func()) {
 	if c == nil || !c.cfg.Enabled || !c.cfg.Security.Enforce || ctx.Err() != nil {
 		return func() {}
@@ -48,7 +92,6 @@ func StartSecurityFeed(ctx context.Context, c *Client, handlers SecurityHandlers
 	var once sync.Once
 	go func() {
 		defer close(done)
-		seen := map[string]securityOutcome{}
 		blocks := map[string]time.Time{}
 		for ctx.Err() == nil {
 			reqCtx, reqCancel := context.WithTimeout(ctx, c.cfg.Timeout)
@@ -60,11 +103,6 @@ func StartSecurityFeed(ctx context.Context, c *Client, handlers SecurityHandlers
 					delay = feed.Refresh
 				}
 				now := time.Now()
-				for k, v := range seen {
-					if !v.expires.After(now) {
-						delete(seen, k)
-					}
-				}
 				for k, v := range blocks {
 					if !v.After(now) {
 						delete(blocks, k)
@@ -100,8 +138,14 @@ func StartSecurityFeed(ctx context.Context, c *Client, handlers SecurityHandlers
 					if ctx.Err() != nil {
 						break
 					}
-					if v, ok := seen[cmd.ID]; ok {
-						_ = t.Ack(ctx, cmd.ID, v.ack)
+					v, reserved, exists := reserveSecurityCommand(c, cmd.ID, now)
+					if exists {
+						if !v.inflight {
+							_ = t.Ack(ctx, cmd.ID, v.ack)
+						}
+						continue
+					}
+					if !reserved {
 						continue
 					}
 					a := wire.Ack{Status: "failed", Result: "unsupported"}
@@ -128,11 +172,7 @@ func StartSecurityFeed(ctx context.Context, c *Client, handlers SecurityHandlers
 							}
 						}
 					}
-					if len(seen) < 4096 {
-						seen[cmd.ID] = securityOutcome{a, now.Add(900 * time.Second)}
-					} else {
-						continue
-					}
+					finishSecurityCommand(c, cmd.ID, a, time.Now())
 					_ = t.Ack(ctx, cmd.ID, a)
 				}
 			}

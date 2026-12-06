@@ -84,7 +84,7 @@ Payloads and query bindings are off by default. Cache keys are hashed by default
 
 ## Security
 
-Security events, request signals and posture require explicit caller wiring. `StartSecurityFeed` uses application-supplied `SecurityHandlers` callbacks for enforcement: the library never blocks IPs itself. Only enable enforcement when the application supplies the appropriate actions. The project token is used as a Bearer credential and as an HMAC key for security identifiers; avoid logging or embedding it in source. The application key separately keys cache hashes.
+Security events, request signals and posture require explicit caller wiring. `StartSecurityFeed` uses application-supplied `SecurityHandlers` callbacks for enforcement: the library never blocks IPs itself. Only enable enforcement when the application supplies the appropriate actions. The project token is used as a Bearer credential and as an HMAC key for security identifiers; avoid logging or embedding it in source. The application key separately keys cache hashes. Feed command deduplication is per process. Multiple processes or a restart can repeat a command after an acknowledgement fails, so callbacks must be idempotent. When the deduplication store is full, new commands are left unacknowledged for a later retry.
 
 ## Known limitations
 

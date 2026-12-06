@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -123,4 +124,95 @@ func TestSecurityFeedSlowServerCancellation(t *testing.T) {
 		t.Fatal("stop stalled")
 	}
 	_ = c.Close(context.Background())
+}
+
+func TestSecurityFeedCapacityAndOverlap(t *testing.T) {
+	cfg := testConfig()
+	cfg.Security.Enforce = true
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{})
+	var mu sync.Mutex
+	calls, fetches, acks := 0, 0, 0
+	id := "018f0000-0000-7000-8000-000000000999"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		if r.Method == "GET" {
+			fetches++
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(wire.Feed{Refresh: 60, Commands: []wire.Command{{ID: id, Type: "logout_user", User: json.RawMessage(`"user"`), IssuedAt: time.Now().Unix()}}})
+			return
+		}
+		acks++
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	tr, _ := transport.NewHTTP(server.URL, "synthetic")
+	c, _ := New(cfg, WithTransport(tr))
+	defer c.Close(context.Background())
+	handler := SecurityHandlers{OnLogoutUser: func(context.Context, string) error {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		entered <- struct{}{}
+		<-release
+		return nil
+	}}
+	stop1 := StartSecurityFeed(context.Background(), c, handler)
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("callback not entered")
+	}
+	stop2 := StartSecurityFeed(context.Background(), c, handler)
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		mu.Lock()
+		n := fetches
+		mu.Unlock()
+		if n >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("second poll missing")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(release)
+	stop2()
+	stop1()
+	mu.Lock()
+	if calls != 1 {
+		t.Fatalf("calls %d", calls)
+	}
+	mu.Unlock()
+	securitySeen.Lock()
+	previous := securitySeen.commands
+	securitySeen.commands = make(map[securityCommandKey]securityOutcome)
+	for i := 0; i < 4096; i++ {
+		securitySeen.commands[securityCommandKey{id: fmt.Sprint(i)}] = securityOutcome{expires: time.Now().Add(time.Hour)}
+	}
+	securitySeen.Unlock()
+	defer func() { securitySeen.Lock(); securitySeen.commands = previous; securitySeen.Unlock() }()
+	before := fetches
+	stop3 := StartSecurityFeed(context.Background(), c, handler)
+	deadline = time.Now().Add(3 * time.Second)
+	for {
+		mu.Lock()
+		n := fetches
+		mu.Unlock()
+		if n > before {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("capacity poll missing")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	stop3()
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 1 || acks > 1 {
+		t.Fatalf("calls=%d acks=%d", calls, acks)
+	}
 }
