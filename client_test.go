@@ -660,3 +660,34 @@ func TestPrivacyPrimitiveFidelity(t *testing.T) {
 		}
 	}
 }
+
+func TestRecordTimestamps(t *testing.T) {
+	f := transport.NewFake()
+	c, err := New(testConfig(), WithTransport(f), WithClock(func() time.Time { return time.Unix(999, 0) }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range []map[string]any{
+		{"t": "security", "at": int64(123), "ts": int64(456)},
+		{"t": "security", "at": json.Number("789"), "ts": uint64(987)},
+		{"t": "security"},
+	} {
+		c.Record(context.Background(), event)
+	}
+	if err := c.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	records := f.Batches()[0].Records
+	for i, want := range [][2]float64{{123, 456}, {789, 987}, {999, 999}} {
+		var got struct {
+			At float64 `json:"at"`
+			TS float64 `json:"ts"`
+		}
+		if err := json.Unmarshal(records[i], &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.At != want[0] || got.TS != want[1] {
+			t.Fatalf("record %d: %+v", i, got)
+		}
+	}
+}

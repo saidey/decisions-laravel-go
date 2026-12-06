@@ -134,11 +134,11 @@ func (c *Client) Record(ctx context.Context, event any) {
 		return
 	}
 	now := float64(c.clock().UnixNano()) / 1e9
-	if at, ok := m["at"].(float64); !ok || at == 0 {
+	if !hasTimestamp(m["at"]) {
 		m["at"] = now
 	}
 	if typ == wire.TypeSecurity {
-		if ts, ok := m["ts"].(float64); !ok || ts == 0 {
+		if !hasTimestamp(m["ts"]) {
 			m["ts"] = now
 		}
 	}
@@ -169,6 +169,22 @@ func (c *Client) Record(ctx context.Context, event any) {
 		default:
 		}
 	}
+}
+
+// hasTimestamp recognizes the numeric values produced by privacyWalk.
+func hasTimestamp(v any) bool {
+	switch n := v.(type) {
+	case int64:
+		return n != 0
+	case uint64:
+		return n != 0
+	case float64:
+		return n != 0
+	case json.Number:
+		f, err := n.Float64()
+		return err == nil && f != 0
+	}
+	return false
 }
 
 func (c *Client) exporter() {
