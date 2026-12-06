@@ -3,6 +3,7 @@ package laravel
 import (
 	"context"
 	"errors"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	decisions "github.com/saidey/decisions-laravel-go"
 	"go.laravel.com/db"
 	"go.laravel.com/queue"
+	"go.laravel.com/web"
 )
 
 func TestQueryListener(t *testing.T) {
@@ -161,5 +163,36 @@ func TestWorkerJobsAndTraceIsolation(t *testing.T) {
 	}
 	if failures != 1 {
 		t.Fatal(failures)
+	}
+}
+
+func TestQueryTimingInRequest(t *testing.T) {
+	c, f := setup(t, nil)
+	listener := QueryListener(c, nil)
+	h := web.Handler(func(r *web.Request) *web.Response {
+		ctx, end := decisions.WithPhase(r.Context(), "query")
+		defer end()
+		listener(ctx, db.ExecutedQuery{SQL: "select 1"})
+		return &web.Response{Status: 200}
+	}).Through(Middleware(c))
+	h.Respond(web.NewRequest(httptest.NewRequest("GET", "/", nil)))
+	listener(context.Background(), db.ExecutedQuery{SQL: "select 2"})
+	var traced, plain bool
+	for _, e := range records(t, c, f) {
+		if e["t"] != "query" {
+			continue
+		}
+		if e["sql"] == "select 1" {
+			_, a := e["offset_ms"]
+			_, b := e["phase_id"]
+			traced = a && b
+		} else {
+			_, a := e["offset_ms"]
+			_, b := e["phase_id"]
+			plain = !a && !b
+		}
+	}
+	if !traced || !plain {
+		t.Fatal(traced, plain)
 	}
 }

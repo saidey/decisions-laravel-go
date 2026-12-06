@@ -11,8 +11,7 @@ import (
 )
 
 // QueryListener records successful queries and invokes next when present. The
-// framework does not expose bindings or failed queries to this listener. The
-// client does not expose trace start or phase ID, so offsets are unavailable.
+// framework does not expose bindings or failed queries to this listener.
 func QueryListener(c *decisions.Client, next db.Listener) db.Listener {
 	return func(ctx context.Context, q db.ExecutedQuery) {
 		var file any
@@ -30,7 +29,14 @@ func QueryListener(c *decisions.Client, next db.Listener) db.Listener {
 				break
 			}
 		}
-		c.Record(ctx, map[string]any{"t": "query", "ms": float64(q.Duration) / float64(time.Millisecond), "sql": q.SQL, "connection": q.Connection, "connection_type": q.Dialect.String(), "file": file, "line": line})
+		event := map[string]any{"t": "query", "ms": float64(q.Duration) / float64(time.Millisecond), "sql": q.SQL, "connection": q.Connection, "connection_type": q.Dialect.String(), "file": file, "line": line}
+		if start, ok := decisions.TraceStartFrom(ctx); ok {
+			event["offset_ms"] = float64(time.Since(start)-q.Duration) / float64(time.Millisecond)
+		}
+		if phase, ok := decisions.PhaseIDFrom(ctx); ok {
+			event["phase_id"] = phase
+		}
+		c.Record(ctx, event)
 		if next != nil {
 			next(ctx, q)
 		}
