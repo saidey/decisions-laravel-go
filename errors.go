@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"runtime"
 	"runtime/debug"
@@ -98,17 +99,22 @@ func sourceLines(path string, line int) map[string]string {
 	if line < 1 {
 		return nil
 	}
-	f, err := os.Open(path)
+	// Symlinks and non-regular files are never read.
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 1024*1024 {
+		return nil
+	}
+	f, err := openSource(path)
 	if err != nil {
 		return nil
 	}
 	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 2*1024*1024 {
+	info, err = f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 1024*1024 {
 		return nil
 	}
-	scan := bufio.NewScanner(f)
-	scan.Buffer(make([]byte, 4096), 2*1024*1024)
+	scan := bufio.NewScanner(io.LimitReader(f, 1024*1024))
+	scan.Buffer(make([]byte, 4096), 1024*1024)
 	out := map[string]string{}
 	for n := 1; n <= line+5 && scan.Scan(); n++ {
 		if n >= line-5 {
