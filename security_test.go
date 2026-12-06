@@ -26,12 +26,16 @@ func TestSecurityCaptureAndGates(t *testing.T) {
 	c, _ := New(cfg, WithTransport(f))
 	before := runtime.NumGoroutine()
 	stop := StartSecurityFeed(ctx, c, SecurityHandlers{})
-	RecordFailedLogin(ctx, c, SecurityContext{}, "person@example.test")
+	RecordFailedLogin(ctx, c, SecurityContext{IP: "192.0.2.42"}, "person@example.test")
 	stop()
 	if runtime.NumGoroutine() != before {
 		t.Fatal("disabled feed started a goroutine")
 	}
 	_ = c.Flush(ctx)
+	rawOff, _ := json.Marshal(f.Batches())
+	if strings.Contains(string(rawOff), "192.0.2.42") {
+		t.Fatal("disabled capture exported IP")
+	}
 	if len(f.Batches()) != 0 {
 		t.Fatal("disabled capture recorded")
 	}
@@ -186,14 +190,14 @@ func TestSecurityFeedCapacityAndOverlap(t *testing.T) {
 		t.Fatalf("calls %d", calls)
 	}
 	mu.Unlock()
-	securitySeen.Lock()
-	previous := securitySeen.commands
-	securitySeen.commands = make(map[securityCommandKey]securityOutcome)
+	c.securitySeen.Lock()
+	previous := c.securitySeen.commands
+	c.securitySeen.commands = make(map[string]securityOutcome)
 	for i := 0; i < 4096; i++ {
-		securitySeen.commands[securityCommandKey{id: fmt.Sprint(i)}] = securityOutcome{expires: time.Now().Add(time.Hour)}
+		c.securitySeen.commands[fmt.Sprint(i)] = securityOutcome{expires: time.Now().Add(time.Hour)}
 	}
-	securitySeen.Unlock()
-	defer func() { securitySeen.Lock(); securitySeen.commands = previous; securitySeen.Unlock() }()
+	c.securitySeen.Unlock()
+	defer func() { c.securitySeen.Lock(); c.securitySeen.commands = previous; c.securitySeen.Unlock() }()
 	before := fetches
 	stop3 := StartSecurityFeed(context.Background(), c, handler)
 	deadline = time.Now().Add(3 * time.Second)
@@ -214,5 +218,23 @@ func TestSecurityFeedCapacityAndOverlap(t *testing.T) {
 	defer mu.Unlock()
 	if calls != 1 || acks > 1 {
 		t.Fatalf("calls=%d acks=%d", calls, acks)
+	}
+}
+
+func TestSecurityCommandStorePerClient(t *testing.T) {
+	c1, _ := New(testConfig(), WithTransport(transport.NewFake()))
+	c2, _ := New(testConfig(), WithTransport(transport.NewFake()))
+	defer c1.Close(context.Background())
+	defer c2.Close(context.Background())
+	now := time.Now()
+	const id = "018f0000-0000-7000-8000-000000000001"
+	if _, reserved, _ := reserveSecurityCommand(c1, id, now); !reserved {
+		t.Fatal("first client failed to reserve")
+	}
+	if _, reserved, exists := reserveSecurityCommand(c1, id, now); reserved || !exists {
+		t.Fatal("same client failed to deduplicate")
+	}
+	if _, reserved, _ := reserveSecurityCommand(c2, id, now); !reserved {
+		t.Fatal("second client shared reservation")
 	}
 }

@@ -46,6 +46,7 @@ type Client struct {
 	ignoredErrors []error
 	modulePrefix  string
 	swallowPanic  bool
+	securitySeen  securityCommandStore
 	mu            sync.Mutex
 	records       []json.RawMessage
 	bytes         int

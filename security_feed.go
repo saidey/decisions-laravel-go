@@ -2,7 +2,6 @@ package decisions
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"math/rand"
 	"net/netip"
@@ -35,49 +34,44 @@ type securityOutcome struct {
 	inflight bool
 }
 
-// Outcomes are shared by feed loops in this process and bounded globally.
-type securityCommandKey struct {
-	project [32]byte
-	id      string
-}
-
-func securityKey(c *Client, id string) securityCommandKey {
-	return securityCommandKey{sha256.Sum256([]byte(c.cfg.URL + "\x00" + c.cfg.Token)), id}
-}
-
-var securitySeen = struct {
+// A Client shares outcomes among its feed loops.
+type securityCommandStore struct {
 	sync.Mutex
-	commands map[securityCommandKey]securityOutcome
-}{commands: make(map[securityCommandKey]securityOutcome)}
+	commands map[string]securityOutcome
+}
 
 func reserveSecurityCommand(c *Client, id string, now time.Time) (securityOutcome, bool, bool) {
-	securitySeen.Lock()
-	defer securitySeen.Unlock()
-	for k, v := range securitySeen.commands {
+	store := &c.securitySeen
+	store.Lock()
+	defer store.Unlock()
+	if store.commands == nil {
+		store.commands = make(map[string]securityOutcome)
+	}
+	for k, v := range store.commands {
 		if !v.inflight && !v.expires.After(now) {
-			delete(securitySeen.commands, k)
+			delete(store.commands, k)
 		}
 	}
-	key := securityKey(c, id)
-	if v, ok := securitySeen.commands[key]; ok {
+	if v, ok := store.commands[id]; ok {
 		return v, false, true
 	}
-	if len(securitySeen.commands) >= 4096 {
+	if len(store.commands) >= 4096 {
 		return securityOutcome{}, false, false
 	}
-	securitySeen.commands[key] = securityOutcome{inflight: true}
+	store.commands[id] = securityOutcome{inflight: true}
 	return securityOutcome{}, true, false
 }
 
 func finishSecurityCommand(c *Client, id string, ack wire.Ack, now time.Time) {
-	securitySeen.Lock()
-	defer securitySeen.Unlock()
-	securitySeen.commands[securityKey(c, id)] = securityOutcome{ack: ack, expires: now.Add(900 * time.Second)}
+	store := &c.securitySeen
+	store.Lock()
+	defer store.Unlock()
+	store.commands[id] = securityOutcome{ack: ack, expires: now.Add(900 * time.Second)}
 }
 
 // StartSecurityFeed starts a cancellable, serial feed loop when enforcement is enabled.
 // stop cancels the loop and waits for its in-flight request and callbacks to return.
-// Deduplication is per process; callbacks must be idempotent because another process
+// Deduplication is per Client; callbacks must be idempotent because another Client
 // or a restart can repeat a command whose acknowledgement failed.
 func StartSecurityFeed(ctx context.Context, c *Client, handlers SecurityHandlers) (stop func()) {
 	if c == nil || !c.cfg.Enabled || !c.cfg.Security.Enforce || ctx.Err() != nil {
