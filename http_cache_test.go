@@ -22,7 +22,6 @@ func TestHTTPAndCacheCapture(t *testing.T) {
 	f := transport.NewFake()
 	cfg := testConfig()
 	cfg.AppKey = "synthetic"
-	cfg.Capture.CacheKeys = true
 	c, err := New(cfg, WithTransport(f))
 	if err != nil {
 		t.Fatal(err)
@@ -89,9 +88,9 @@ func TestHTTPAndCacheCapture(t *testing.T) {
 				failCount++
 			}
 		} else {
-			if e["key"] == redact.CacheKey("session:private", []byte(cfg.AppKey), true) {
+			if e["key"] == redact.CacheKey("session:private", []byte(cfg.AppKey)) {
 				sessionCount++
-			} else if e["key"] == "orders:42" {
+			} else if e["key"] == redact.CacheKey("orders:42", []byte(cfg.AppKey)) {
 				normalCount++
 			} else {
 				t.Fatal(e)
@@ -109,8 +108,6 @@ func TestCacheAndHTTPPrivacyPipeline(t *testing.T) {
 			f := transport.NewFake()
 			cfg := testConfig()
 			cfg.AppKey = "synthetic"
-			cfg.Capture.CacheKeys = capture
-			cfg.Capture.SessionPrefixes = []string{"custom-session:"}
 			c, err := New(cfg, WithTransport(f))
 			if err != nil {
 				t.Fatal(err)
@@ -143,14 +140,14 @@ func TestCacheAndHTTPPrivacyPipeline(t *testing.T) {
 			if len(events) != 3 {
 				t.Fatalf("got %d events", len(events))
 			}
-			want := redact.CacheKey("ordinary", []byte(cfg.AppKey), capture)
+			want := redact.CacheKey("ordinary", []byte(cfg.AppKey))
 			if events[0]["key"] != want || events[0]["store"] != "memory" {
 				t.Fatalf("ordinary: %v, want %q", events[0], want)
 			}
-			if !capture && !regexp.MustCompile(`^[0-9a-f]{12}$`).MatchString(want) {
+			if !regexp.MustCompile(`^[0-9a-f]{12}$`).MatchString(want) {
 				t.Fatalf("invalid digest %q", want)
 			}
-			want = redact.CacheKey("custom-session:item", []byte(cfg.AppKey), capture, redact.CacheOptions{SessionPrefixes: cfg.Capture.SessionPrefixes, Store: "memory"})
+			want = redact.CacheKey("custom-session:item", []byte(cfg.AppKey))
 			if events[1]["key"] != want {
 				t.Fatalf("session: %v, want %q", events[1], want)
 			}

@@ -125,6 +125,7 @@ func URL(raw string, outgoing bool) string {
 		}
 	}
 	path = strings.Join(parts, "/")
+	path = strings.ReplaceAll(strings.ReplaceAll(path, "%7B", "{"), "%7D", "}")
 	authority := ""
 	if u.Host != "" {
 		if u.Scheme != "" {

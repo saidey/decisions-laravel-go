@@ -34,6 +34,7 @@ func TestURLAndCache(t *testing.T) {
 		{"https://user:" + secret + "@example.test/orders/9?token=" + secret + "&page=2#fragment", false, "https://example.test/orders/9?token=[redacted]&page=2"},
 		{"https://[::1]/search?q=shoes&flag", true, "https://[::1]/search?q=[redacted]&[redacted]"},
 		{"/reset/" + strings.Repeat("a", 24), false, "/reset/{redacted}"},
+		{"/patients/{patient}", false, "/patients/{patient}"},
 		{"http://[invalid", false, Marker},
 	}
 	for _, c := range cases {

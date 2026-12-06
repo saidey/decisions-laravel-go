@@ -69,8 +69,6 @@ The table describes `ConfigFromEnv()` defaults, not the zero value of a manually
 | `Security.Enforce` | `DECISIONS_SECURITY_ENFORCE` | false |
 | `Security.IPHeader` | `DECISIONS_SECURITY_IP_HEADER` | empty |
 | `Security.WatchedModels` | — | nil |
-| `Capture.CacheKeys` | `DECISIONS_CAPTURE_CACHE_KEYS` | false |
-| `Capture.SessionPrefixes` | — | nil |
 | `Capture.Payloads` | — | false |
 | `Capture.PayloadExcept` | `DECISIONS_CAPTURE_PAYLOAD_EXCEPT` | nil; comma-separated paths |
 | `Capture.Bindings` | — | false |
@@ -80,7 +78,7 @@ The table describes `ConfigFromEnv()` defaults, not the zero value of a manually
 | `FlushInterval` | — | 1 second |
 | `Timeout` | — | 1 second |
 
-Payloads and query bindings are off by default. Cache keys are hashed by default with the application key; without it they are redacted. Security capture and enforcement are independently off; request IP and user agent are captured only with security capture. Sensitive fields and headers are recursively masked case-insensitively, including normalized identity-document field names, as in the PHP client; plain `id`, `user_id`, and `team_id` are retained. Value scrubbing also masks common credential and identity patterns. Review the data and redaction settings before opting into capture; pattern matching cannot recognize every secret.
+Payloads and query bindings are off by default. Cache keys are always hashed with the application key; without it they are redacted. Security capture and enforcement are independently off; request IP and user agent are captured only with security capture. Sensitive fields and headers are recursively masked case-insensitively, including normalized identity-document field names, as in the PHP client; plain `id`, `user_id`, and `team_id` are retained. Value scrubbing also masks common credential and identity patterns. Review the data and redaction settings before opting into capture; pattern matching cannot recognize every secret.
 
 ## Security
 

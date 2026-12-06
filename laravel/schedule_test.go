@@ -145,3 +145,23 @@ func TestScheduleRunDispatchesOneCompletion(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestInventoryScopesAndInactive(t *testing.T) {
+	dir := t.TempDir()
+	s := schedule.New(schedule.Config{})
+	s.Call("cleanup", func(context.Context) error { return nil }).Hourly()
+	for _, tc := range []struct{ token, environment string }{{"token-one", "test"}, {"token-two", "test"}, {"token-one", "staging"}} {
+		c, f := setup(t, func(cfg *decisions.Config) { cfg.Token = tc.token; cfg.Environment = tc.environment })
+		ScheduleInventory(context.Background(), c, s, WithInventoryLockDir(dir))
+		if got := records(t, c, f); len(got) != 1 {
+			t.Fatalf("%+v: got %v", tc, got)
+		}
+	}
+	inactiveDir := t.TempDir()
+	c, _ := setup(t, func(cfg *decisions.Config) { cfg.Enabled = false })
+	ScheduleInventory(context.Background(), c, s, WithInventoryLockDir(inactiveDir))
+	entries, err := os.ReadDir(inactiveDir)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("inactive files: %v, %v", entries, err)
+	}
+}

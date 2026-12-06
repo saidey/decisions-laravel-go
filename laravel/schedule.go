@@ -2,8 +2,6 @@ package laravel
 
 import (
 	"context"
-	"crypto/sha256"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -52,17 +50,20 @@ func WithInventoryLockDir(dir string) InventoryOption {
 }
 
 // ScheduleInventory records the UTC five-field schedule at most hourly per deploy.
+// A sampled-out inventory may suppress the next hour.
 // Sub-minute Repeat intervals are not expressible in the inventory cron field;
 // the framework's five-field expression is reported unchanged.
 func ScheduleInventory(ctx context.Context, c *decisions.Client, s *schedule.Schedule, options ...InventoryOption) {
+	if !c.Active() {
+		return
+	}
 	o := inventoryOptions{dir: os.TempDir()}
 	for _, option := range options {
 		option(&o)
 	}
 	inventoryMu.Lock()
 	defer inventoryMu.Unlock()
-	hash := sha256.Sum256([]byte(c.Deploy()))
-	path := filepath.Join(o.dir, fmt.Sprintf("decisions-schedule-%x", hash))
+	path := filepath.Join(o.dir, "decisions-schedule-"+c.InventoryScope())
 	// Serialize stale stamp replacement across processes as well as goroutines.
 	guard, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
