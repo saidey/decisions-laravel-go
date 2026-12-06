@@ -29,7 +29,12 @@ type Transport interface {
 }
 
 // ErrBatchTooLarge indicates that a batch must be split before sending.
-type ErrBatchTooLarge struct{ Records, Bytes int }
+type ErrBatchTooLarge struct {
+	// Records is the number of records in the batch.
+	Records int
+	// Bytes is the encoded batch size in bytes.
+	Bytes int
+}
 
 // Error describes the oversized batch.
 func (e *ErrBatchTooLarge) Error() string {
@@ -37,7 +42,10 @@ func (e *ErrBatchTooLarge) Error() string {
 }
 
 // StatusError reports an unsuccessful HTTP status without exposing response data.
-type StatusError struct{ Code int }
+type StatusError struct {
+	// Code is the HTTP status code.
+	Code int
+}
 
 // Error describes the HTTP status.
 func (e *StatusError) Error() string { return fmt.Sprintf("transport: HTTP status %d", e.Code) }
@@ -62,7 +70,10 @@ func (h *HTTP) String() string { return "HTTP{[REDACTED]}" }
 func (h *HTTP) GoString() string { return h.String() }
 
 // ResponseTooLarge reports a decoded response exceeding its limit.
-type ResponseTooLarge struct{ Limit int64 }
+type ResponseTooLarge struct {
+	// Limit is the maximum response size in bytes.
+	Limit int64
+}
 
 // Error describes the exceeded response limit.
 func (e *ResponseTooLarge) Error() string { return fmt.Sprintf("response exceeds %d bytes", e.Limit) }
@@ -193,8 +204,10 @@ func (h *HTTP) Ack(ctx context.Context, id string, a wire.Ack) error {
 
 // FakeResponse is one programmed Send outcome.
 type FakeResponse struct {
+	// Result is the programmed ingest result.
 	Result wire.Result
-	Err    error
+	// Err is the programmed transport error.
+	Err error
 }
 
 // Fake records independent snapshots of batches and returns programmed outcomes in order.

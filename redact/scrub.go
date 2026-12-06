@@ -11,6 +11,7 @@ import (
 
 // Scrub applies value-shaped privacy heuristics.
 type Scrub struct {
+	// Fields lists additional sensitive names.
 	Fields []string
 }
 
@@ -27,6 +28,7 @@ var (
 	dateRE       = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
 )
 
+// Scrub masks sensitive values in s.
 func (scrubber Scrub) Scrub(s string) string {
 	if u, err := url.Parse(s); err == nil && u.Scheme != "" && u.Host != "" {
 		s = URL(s, false)
@@ -160,8 +162,14 @@ func URL(raw string, outgoing bool) string {
 
 // CacheOptions describes session stores and prefixes.
 type CacheOptions struct {
-	SessionPrefixes                    []string
-	Store, SessionStore, SessionDriver string
+	// SessionPrefixes identifies additional session key prefixes.
+	SessionPrefixes []string
+	// Store is the cache store being inspected.
+	Store string
+	// SessionStore is the configured session cache store.
+	SessionStore string
+	// SessionDriver is the configured session driver.
+	SessionDriver string
 }
 
 // CacheKey protects session keys and defaults to a keyed, truncated digest.
@@ -300,7 +308,10 @@ func sqlSkeleton(sql string) string {
 }
 
 // SQLOptions specifies additional sensitive binding fields.
-type SQLOptions struct{ Fields []string }
+type SQLOptions struct {
+	// Fields lists additional sensitive names.
+	Fields []string
+}
 
 // SQL drops bindings by default. Modes "mask" and "scrub" enable interpolation.
 func SQL(sql string, bindings []any, mode string, options ...SQLOptions) (string, []any) {
