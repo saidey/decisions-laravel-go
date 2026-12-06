@@ -570,6 +570,13 @@ func FuzzPrivacyWalk(f *testing.F) {
 				value = json.RawMessage(`{"password":"syntheticSecretExample"}`)
 			}
 		}
+		wireInput := wire.Request{Event: wire.Event{T: wire.TypeRequest}, Payload: json.RawMessage(data)}
+		if wireResult, ok := privacyWalk(wireInput); ok {
+			r := redact.New(redact.Options{CapturePayloads: true, ScrubValues: true})
+			if encoded, ok := r.Record(wireResult); ok && strings.Contains(string(encoded), base64.StdEncoding.EncodeToString(data)) && len(data) > 8 && !json.Valid(data) {
+				t.Fatal("invalid raw JSON encoded as base64")
+			}
+		}
 		start := time.Now()
 		result, ok := privacyWalk(map[string]any{"t": "request", "payload": value})
 		if time.Since(start) > time.Second {
