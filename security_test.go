@@ -52,11 +52,16 @@ func TestSecurityFeed(t *testing.T) {
 	var mu sync.Mutex
 	acks := map[string]wire.Ack{}
 	calls := 0
+	logoutCalls := 0
+	fetches := 0
 	now := time.Now().Unix()
 	ids := []string{"018f0000-0000-7000-8000-000000000001", "018f0000-0000-7000-8000-000000000002", "018f0000-0000-7000-8000-000000000003", "018f0000-0000-7000-8000-000000000004"}
 	done := make(chan struct{}, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "GET" {
+			mu.Lock()
+			fetches++
+			mu.Unlock()
 			json.NewEncoder(w).Encode(wire.Feed{Refresh: 1, Blocks: []wire.Block{{Value: "192.0.2.0/24", ExpiresAt: now + 100}, {Value: "192.0.2.0/8", ExpiresAt: now + 100}, {Value: "bad", ExpiresAt: now + 100}}, Commands: []wire.Command{{ID: ids[0], Type: "logout_user", User: json.RawMessage(`"user"`), IssuedAt: now}, {ID: ids[1], Type: "unknown", IssuedAt: now}, {ID: ids[2], Type: "logout_user", IssuedAt: now - 601}, {ID: ids[3], Type: "disable_user", User: json.RawMessage(`"user"`), IssuedAt: now}}})
 			return
 		}
@@ -79,7 +84,7 @@ func TestSecurityFeed(t *testing.T) {
 	cfg.Security.Enforce = true
 	c, _ := New(cfg, WithTransport(tr))
 	ctx, cancel := context.WithCancel(context.Background())
-	stop := StartSecurityFeed(ctx, c, SecurityHandlers{OnBlockIP: func(context.Context, string, time.Time) error { mu.Lock(); calls++; mu.Unlock(); return nil }, OnLogoutUser: func(context.Context, string) error { return nil }})
+	stop := StartSecurityFeed(ctx, c, SecurityHandlers{OnBlockIP: func(context.Context, string, time.Time) error { mu.Lock(); calls++; mu.Unlock(); return nil }, OnLogoutUser: func(context.Context, string) error { mu.Lock(); logoutCalls++; mu.Unlock(); return nil }})
 	select {
 	case <-done:
 	case <-time.After(3 * time.Second):
@@ -91,8 +96,8 @@ func TestSecurityFeed(t *testing.T) {
 	_ = c.Close(context.Background())
 	mu.Lock()
 	defer mu.Unlock()
-	if calls != 1 || acks[ids[0]].Status != "done" || acks[ids[1]].Result != "unsupported" || acks[ids[2]].Result != "stale" || acks[ids[3]].Result != "unsupported" {
-		t.Fatalf("calls %d acks %+v", calls, acks)
+	if fetches < 2 || logoutCalls != 1 || calls != 1 || acks[ids[0]].Status != "done" || acks[ids[1]].Result != "unsupported" || acks[ids[2]].Result != "stale" || acks[ids[3]].Result != "unsupported" {
+		t.Fatalf("fetches %d logout calls %d block calls %d acks %+v", fetches, logoutCalls, calls, acks)
 	}
 }
 

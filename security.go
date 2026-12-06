@@ -6,6 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/saidey/decisions-laravel-go/redact"
 )
 
 // SecurityContext supplies the auth guard and user identity for an explicit security event.
@@ -15,6 +18,20 @@ type SecurityContext struct {
 	Guard string
 	// User is the authenticated user identifier, when present.
 	User string
+	// IP and UserAgent describe the current request, if any.
+	IP        string
+	UserAgent string
+}
+
+func securityFields(info SecurityContext) map[string]any {
+	ua := (redact.Scrub{}).Scrub(info.UserAgent)
+	if len(ua) > 255 {
+		ua = ua[:255]
+		for !utf8.ValidString(ua) {
+			ua = ua[:len(ua)-1]
+		}
+	}
+	return map[string]any{"ip": info.IP, "ua": ua, "user": info.User}
 }
 
 func securityRecord(ctx context.Context, c *Client, kind string, fields map[string]any) {
@@ -33,22 +50,31 @@ func RecordFailedLogin(ctx context.Context, c *Client, info SecurityContext, ide
 	}
 	mac := hmac.New(sha256.New, []byte(c.cfg.Token))
 	_, _ = mac.Write([]byte(strings.ToLower(strings.TrimSpace(identifier))))
-	securityRecord(ctx, c, "login_failed", map[string]any{"guard": info.Guard, "user": info.User, "identifier": hex.EncodeToString(mac.Sum(nil))})
+	fields := securityFields(info)
+	fields["guard"] = info.Guard
+	fields["identifier"] = hex.EncodeToString(mac.Sum(nil))
+	securityRecord(ctx, c, "login_failed", fields)
 }
 
 // RecordLockout records an application-reported lockout.
 func RecordLockout(ctx context.Context, c *Client, info SecurityContext) {
-	securityRecord(ctx, c, "lockout", map[string]any{"guard": info.Guard, "user": info.User})
+	fields := securityFields(info)
+	fields["guard"] = info.Guard
+	securityRecord(ctx, c, "lockout", fields)
 }
 
 // RecordLogin records an application-reported successful login.
 func RecordLogin(ctx context.Context, c *Client, info SecurityContext) {
-	securityRecord(ctx, c, "login", map[string]any{"guard": info.Guard, "user": info.User})
+	fields := securityFields(info)
+	fields["guard"] = info.Guard
+	securityRecord(ctx, c, "login", fields)
 }
 
 // RecordLogout records an application-reported logout.
 func RecordLogout(ctx context.Context, c *Client, info SecurityContext) {
-	securityRecord(ctx, c, "logout", map[string]any{"guard": info.Guard, "user": info.User})
+	fields := securityFields(info)
+	fields["guard"] = info.Guard
+	securityRecord(ctx, c, "logout", fields)
 }
 
 // RecordWatchedModel records the names of changed attributes for a configured model.
