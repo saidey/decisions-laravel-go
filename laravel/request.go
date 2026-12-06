@@ -66,6 +66,8 @@ func Middleware(c *decisions.Client, opts ...RequestOption) web.Middleware {
 		route := r.Route().URI
 		if route == "" {
 			route = redact.URL(path, false)
+		} else {
+			path = route
 		}
 		status := res.Status
 		if status == 0 {
@@ -109,6 +111,22 @@ func Middleware(c *decisions.Client, opts ...RequestOption) web.Middleware {
 
 // readPayload reads at most 32 KiB and always restores the original body.
 func readPayload(r *web.Request) any {
+	query := formValues(r.URL.Query())
+	body := readBodyPayload(r)
+	if m, ok := body.(map[string]any); ok {
+		for k, v := range m {
+			query[k] = v
+		}
+	} else if body != nil {
+		return body
+	}
+	if len(query) == 0 {
+		return nil
+	}
+	return query
+}
+
+func readBodyPayload(r *web.Request) any {
 	if r.Body == nil {
 		return nil
 	}

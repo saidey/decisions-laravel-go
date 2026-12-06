@@ -205,3 +205,41 @@ func TestRouterAndForm(t *testing.T) {
 		t.Fatal(events)
 	}
 }
+
+func TestRequestTemplateAndInputMerge(t *testing.T) {
+	c, f := setup(t, func(c *decisions.Config) { c.Capture.Payloads = true })
+	router := routing.New()
+	router.Post("/patients/{patient}", func(*web.Request) *web.Response { return web.Text("ok") })
+	dispatch, err := router.Handler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := dispatch.Through(Middleware(c))
+	for _, tc := range []struct{ path, content, body string }{
+		{"/patients/Alice?query=only&collision=query", "application/json", `{"collision":"body","json":"yes"}`},
+		{"/patients/Alice?query=only&collision=query", "application/x-www-form-urlencoded", "collision=body&form=yes"},
+		{"/patients/%41lice?query=only", "", ""},
+		{"/missing", "", ""},
+	} {
+		r := httptest.NewRequest("POST", tc.path, strings.NewReader(tc.body))
+		r.Header.Set("Content-Type", tc.content)
+		h.Respond(web.NewRequest(r))
+	}
+	events := records(t, c, f)
+	for i := 0; i < 3; i++ {
+		if events[i]["path"] != "/patients/{patient}" || events[i]["route"] != "/patients/{patient}" {
+			t.Error(events[i])
+		}
+		p := events[i]["payload"].(map[string]any)
+		if p["query"] != "only" || (i < 2 && p["collision"] != "body") {
+			t.Fatal(p)
+		}
+	}
+	if events[0]["payload"].(map[string]any)["json"] != "yes" || events[1]["payload"].(map[string]any)["form"] != "yes" || events[3]["path"] != "/missing" || events[3]["status"] != float64(404) {
+		t.Fatal(events)
+	}
+	raw, _ := json.Marshal(f.Batches())
+	if strings.Contains(string(raw), "Alice") {
+		t.Fatal(string(raw))
+	}
+}
