@@ -29,6 +29,8 @@ func WithTrace(ctx context.Context) (context.Context, string) {
 	s := &traceState{id: wire.NewTraceID(), start: time.Now()}
 	return context.WithValue(ctx, traceKey, s), s.id
 }
+
+// TraceFrom returns the trace ID in ctx.
 func TraceFrom(ctx context.Context) string {
 	if s, ok := ctx.Value(traceKey).(*traceState); ok {
 		return s.id

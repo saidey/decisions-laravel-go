@@ -49,59 +49,87 @@ const (
 
 // Batch is the v1 ingest envelope. V must be 1.
 type Batch struct {
-	V           int               `json:"v"`
-	Environment string            `json:"environment"`
-	Deploy      *string           `json:"deploy"`
-	Server      string            `json:"server"`
-	Records     []json.RawMessage `json:"records"`
+	// V is the protocol version.
+	V int `json:"v"`
+	// Environment is the environment name.
+	Environment string `json:"environment"`
+	// Deploy is the deployment identifier.
+	Deploy *string `json:"deploy"`
+	// Server is the server identifier.
+	Server string `json:"server"`
+	// Records is the encoded records.
+	Records []json.RawMessage `json:"records"`
 }
 
 // Event contains fields common to traced records.
 type Event struct {
-	T     string  `json:"t"`
-	At    float64 `json:"at"`
-	Trace string  `json:"trace"`
+	// T is the record type.
+	T string `json:"t"`
+	// At is the event timestamp.
+	At float64 `json:"at"`
+	// Trace is the trace identifier.
+	Trace string `json:"trace"`
 }
 
 // Timing contains optional request lifecycle correlation fields. PhaseID may be JSON null.
 type Timing struct {
-	OffsetMS *float64        `json:"offset_ms,omitempty"`
-	PhaseID  json.RawMessage `json:"phase_id,omitempty"`
+	// OffsetMS is the offset in milliseconds.
+	OffsetMS *float64 `json:"offset_ms,omitempty"`
+	// PhaseID is the lifecycle phase identifier.
+	PhaseID json.RawMessage `json:"phase_id,omitempty"`
 }
 
 // Identity contains the user fields emitted on requests and exceptions.
 type Identity struct {
-	User      *string         `json:"user"`
-	UserName  json.RawMessage `json:"user_name,omitempty"`
+	// User is the user identifier.
+	User *string `json:"user"`
+	// UserName is the user name.
+	UserName json.RawMessage `json:"user_name,omitempty"`
+	// UserEmail is the user email.
 	UserEmail json.RawMessage `json:"user_email,omitempty"`
 }
 
 // TraceFrame describes one exception stack frame.
 type TraceFrame struct {
-	File     *string         `json:"file"`
-	Line     *int            `json:"line"`
-	Function string          `json:"function"`
-	InApp    bool            `json:"in_app"`
-	Source   json.RawMessage `json:"source,omitempty"`
+	// File is the file path.
+	File *string `json:"file"`
+	// Line is the line number.
+	Line *int `json:"line"`
+	// Function is the function name.
+	Function string `json:"function"`
+	// InApp is the whether the frame belongs to the application.
+	InApp bool `json:"in_app"`
+	// Source is the source context.
+	Source json.RawMessage `json:"source,omitempty"`
 }
 
 // Exception is an exception record.
 type Exception struct {
 	Event
 	Identity
-	Class       string       `json:"class"`
-	Message     string       `json:"message"`
-	File        string       `json:"file"`
-	Line        int          `json:"line"`
+	// Class is the class name.
+	Class string `json:"class"`
+	// Message is the message.
+	Message string `json:"message"`
+	// File is the file path.
+	File string `json:"file"`
+	// Line is the line number.
+	Line int `json:"line"`
+	// TraceFrames is the stack frames.
 	TraceFrames []TraceFrame `json:"trace_frames"`
-	Handled     bool         `json:"handled"`
+	// Handled is the whether the exception was handled.
+	Handled bool `json:"handled"`
 }
 
 // Phase is a measured request lifecycle phase.
 type Phase struct {
-	ID         string  `json:"id"`
-	Name       string  `json:"name"`
-	OffsetMS   float64 `json:"offset_ms"`
+	// ID is the identifier.
+	ID string `json:"id"`
+	// Name is the name.
+	Name string `json:"name"`
+	// OffsetMS is the offset in milliseconds.
+	OffsetMS float64 `json:"offset_ms"`
+	// DurationMS is the duration in milliseconds.
 	DurationMS float64 `json:"duration_ms"`
 }
 
@@ -109,133 +137,194 @@ type Phase struct {
 type Request struct {
 	Event
 	Identity
-	Method           string          `json:"method"`
-	Route            *string         `json:"route"`
-	Path             string          `json:"path"`
-	Status           int             `json:"status"`
-	Payload          json.RawMessage `json:"payload,omitempty"`
-	IP               json.RawMessage `json:"ip,omitempty"`
-	UA               json.RawMessage `json:"ua,omitempty"`
-	StartedAt        float64         `json:"started_at"`
-	MS               float64         `json:"ms"`
-	LifecycleTotalMS *float64        `json:"lifecycle_total_ms"`
-	Phases           []Phase         `json:"phases"`
+	// Method is the HTTP method.
+	Method string `json:"method"`
+	// Route is the route name.
+	Route *string `json:"route"`
+	// Path is the request path.
+	Path string `json:"path"`
+	// Status is the status.
+	Status int `json:"status"`
+	// Payload is the request payload.
+	Payload json.RawMessage `json:"payload,omitempty"`
+	// IP is the IP address.
+	IP json.RawMessage `json:"ip,omitempty"`
+	// UA is the user agent.
+	UA json.RawMessage `json:"ua,omitempty"`
+	// StartedAt is the start timestamp.
+	StartedAt float64 `json:"started_at"`
+	// MS is the duration in milliseconds.
+	MS float64 `json:"ms"`
+	// LifecycleTotalMS is the total lifecycle duration in milliseconds.
+	LifecycleTotalMS *float64 `json:"lifecycle_total_ms"`
+	// Phases is the lifecycle phases.
+	Phases []Phase `json:"phases"`
 }
 
 // Job is a queue job record.
 type Job struct {
 	Event
 	Timing
-	MS      float64 `json:"ms"`
-	Class   string  `json:"class"`
-	Queue   *string `json:"queue"`
-	Attempt int     `json:"attempt"`
-	Status  string  `json:"status"`
+	// MS is the duration in milliseconds.
+	MS float64 `json:"ms"`
+	// Class is the class name.
+	Class string `json:"class"`
+	// Queue is the queue name.
+	Queue *string `json:"queue"`
+	// Attempt is the attempt number.
+	Attempt int `json:"attempt"`
+	// Status is the status.
+	Status string `json:"status"`
 }
 
 // CommandEvent is a console command record, distinct from a feed Command.
 type CommandEvent struct {
 	Event
-	MS   float64 `json:"ms"`
-	Name string  `json:"name"`
-	Exit int     `json:"exit"`
+	// MS is the duration in milliseconds.
+	MS float64 `json:"ms"`
+	// Name is the name.
+	Name string `json:"name"`
+	// Exit is the exit code.
+	Exit int `json:"exit"`
 }
 
 // Task is a scheduled task execution record.
 type Task struct {
 	Event
-	MS      float64 `json:"ms"`
-	Command string  `json:"command"`
-	Cron    string  `json:"cron"`
-	Status  string  `json:"status"`
+	// MS is the duration in milliseconds.
+	MS float64 `json:"ms"`
+	// Command is the command.
+	Command string `json:"command"`
+	// Cron is the cron expression.
+	Cron string `json:"cron"`
+	// Status is the status.
+	Status string `json:"status"`
 }
 
 // Query is a database query record.
 type Query struct {
 	Event
 	Timing
-	MS             float64 `json:"ms"`
-	SQL            string  `json:"sql"`
-	Connection     *string `json:"connection"`
-	ConnectionType string  `json:"connection_type"`
-	File           *string `json:"file"`
-	Line           *int    `json:"line"`
+	// MS is the duration in milliseconds.
+	MS float64 `json:"ms"`
+	// SQL is the SQL statement.
+	SQL string `json:"sql"`
+	// Bindings is the query bindings.
+	Bindings []any `json:"bindings,omitempty"`
+	// Connection is the connection name.
+	Connection *string `json:"connection"`
+	// ConnectionType is the connection type.
+	ConnectionType string `json:"connection_type"`
+	// File is the file path.
+	File *string `json:"file"`
+	// Line is the line number.
+	Line *int `json:"line"`
 }
 
 // Cache is a cache operation record.
 type Cache struct {
 	Event
 	Timing
-	MS    float64 `json:"ms"`
-	Key   string  `json:"key"`
-	Op    string  `json:"op"`
-	Store string  `json:"store"`
+	// MS is the duration in milliseconds.
+	MS float64 `json:"ms"`
+	// Key is the key.
+	Key string `json:"key"`
+	// Op is the operation.
+	Op string `json:"op"`
+	// Store is the cache store.
+	Store string `json:"store"`
 }
 
 // Mail is a sent-mail record.
 type Mail struct {
 	Event
-	MS      float64 `json:"ms"`
-	Class   string  `json:"class"`
-	ToCount int     `json:"to_count"`
+	// MS is the duration in milliseconds.
+	MS float64 `json:"ms"`
+	// Class is the class name.
+	Class string `json:"class"`
+	// ToCount is the recipient count.
+	ToCount int `json:"to_count"`
 }
 
 // Notification is a sent-notification record.
 type Notification struct {
 	Event
-	MS      float64 `json:"ms"`
-	Class   string  `json:"class"`
-	Channel string  `json:"channel"`
+	// MS is the duration in milliseconds.
+	MS float64 `json:"ms"`
+	// Class is the class name.
+	Class string `json:"class"`
+	// Channel is the channel.
+	Channel string `json:"channel"`
 }
 
 // HTTP is an outgoing HTTP request record.
 type HTTP struct {
 	Event
 	Timing
-	MS     float64 `json:"ms"`
-	Method string  `json:"method"`
-	Host   *string `json:"host"`
-	URL    string  `json:"url"`
-	Status int     `json:"status"`
+	// MS is the duration in milliseconds.
+	MS float64 `json:"ms"`
+	// Method is the HTTP method.
+	Method string `json:"method"`
+	// Host is the host.
+	Host *string `json:"host"`
+	// URL is the URL.
+	URL string `json:"url"`
+	// Status is the status.
+	Status int `json:"status"`
 }
 
 // Log is a log record; Context can be an object or array.
 type Log struct {
 	Event
-	Level   string          `json:"level"`
-	Channel string          `json:"channel"`
-	Message string          `json:"message"`
+	// Level is the log level.
+	Level string `json:"level"`
+	// Channel is the channel.
+	Channel string `json:"channel"`
+	// Message is the message.
+	Message string `json:"message"`
+	// Context is the log context.
 	Context json.RawMessage `json:"context"`
 }
 
 // ScheduleTask describes an entry in a schedule inventory.
 type ScheduleTask struct {
-	Command  string `json:"command"`
-	Cron     string `json:"cron"`
+	// Command is the command.
+	Command string `json:"command"`
+	// Cron is the cron expression.
+	Cron string `json:"cron"`
+	// Timezone is the timezone.
 	Timezone string `json:"timezone"`
 }
 
 // Schedule is an inventory record and has no trace.
 type Schedule struct {
-	T     string         `json:"t"`
-	At    float64        `json:"at"`
+	// T is the record type.
+	T string `json:"t"`
+	// At is the event timestamp.
+	At float64 `json:"at"`
+	// Tasks is the scheduled tasks.
 	Tasks []ScheduleTask `json:"tasks"`
 }
 
 // SecuritySubject identifies a watched model.
 type SecuritySubject struct {
-	Class string          `json:"class"`
-	Key   json.RawMessage `json:"key"`
+	// Class is the class name.
+	Class string `json:"class"`
+	// Key is the key.
+	Key json.RawMessage `json:"key"`
 }
 
 // SecurityApp describes application posture.
 type SecurityApp struct {
+	// Debug is the debug setting.
 	Debug json.RawMessage `json:"debug"`
-	Env   json.RawMessage `json:"env"`
+	// Env is the application environment.
+	Env json.RawMessage `json:"env"`
 }
 
 // SecuritySession describes session posture.
 type SecuritySession struct {
+	// Secure is the secure session setting.
 	Secure json.RawMessage `json:"secure"`
 }
 
@@ -243,55 +332,89 @@ type SecuritySession struct {
 type Security struct {
 	Event
 	Identity
-	Kind           string           `json:"kind"`
-	TS             float64          `json:"ts"`
-	IP             json.RawMessage  `json:"ip"`
-	UA             json.RawMessage  `json:"ua"`
-	Guard          json.RawMessage  `json:"guard,omitempty"`
-	Identifier     *string          `json:"identifier,omitempty"`
-	Route          *string          `json:"route,omitempty"`
-	Path           *string          `json:"path,omitempty"`
-	Key            *string          `json:"key,omitempty"`
-	TokenableID    json.RawMessage  `json:"tokenable_id,omitempty"`
-	TokenableType  json.RawMessage  `json:"tokenable_type,omitempty"`
-	Name           *string          `json:"name,omitempty"`
-	Abilities      *[]string        `json:"abilities,omitempty"`
-	Actor          json.RawMessage  `json:"actor,omitempty"`
-	Subject        *SecuritySubject `json:"subject,omitempty"`
-	Action         *string          `json:"action,omitempty"`
-	Changed        *[]string        `json:"changed,omitempty"`
-	App            *SecurityApp     `json:"app,omitempty"`
-	Session        *SecuritySession `json:"session,omitempty"`
-	HTTPSForced    *bool            `json:"https_forced,omitempty"`
-	ClientVersion  *string          `json:"client_version,omitempty"`
-	PHPVersion     *string          `json:"php_version,omitempty"`
-	LaravelVersion *string          `json:"laravel_version,omitempty"`
+	// Kind is the security event kind.
+	Kind string `json:"kind"`
+	// TS is the event timestamp.
+	TS float64 `json:"ts"`
+	// IP is the IP address.
+	IP json.RawMessage `json:"ip"`
+	// UA is the user agent.
+	UA json.RawMessage `json:"ua"`
+	// Guard is the authentication guard.
+	Guard json.RawMessage `json:"guard,omitempty"`
+	// Identifier is the subject identifier.
+	Identifier *string `json:"identifier,omitempty"`
+	// Route is the route name.
+	Route *string `json:"route,omitempty"`
+	// Path is the request path.
+	Path *string `json:"path,omitempty"`
+	// Key is the key.
+	Key *string `json:"key,omitempty"`
+	// TokenableID is the token owner identifier.
+	TokenableID json.RawMessage `json:"tokenable_id,omitempty"`
+	// TokenableType is the token owner type.
+	TokenableType json.RawMessage `json:"tokenable_type,omitempty"`
+	// Name is the name.
+	Name *string `json:"name,omitempty"`
+	// Abilities is the token abilities.
+	Abilities *[]string `json:"abilities,omitempty"`
+	// Actor is the actor identifier.
+	Actor json.RawMessage `json:"actor,omitempty"`
+	// Subject is the security subject.
+	Subject *SecuritySubject `json:"subject,omitempty"`
+	// Action is the action.
+	Action *string `json:"action,omitempty"`
+	// Changed is the changed fields.
+	Changed *[]string `json:"changed,omitempty"`
+	// App is the application posture.
+	App *SecurityApp `json:"app,omitempty"`
+	// Session is the session posture.
+	Session *SecuritySession `json:"session,omitempty"`
+	// HTTPSForced is the whether HTTPS is forced.
+	HTTPSForced *bool `json:"https_forced,omitempty"`
+	// ClientVersion is the client version.
+	ClientVersion *string `json:"client_version,omitempty"`
+	// PHPVersion is the PHP version.
+	PHPVersion *string `json:"php_version,omitempty"`
+	// LaravelVersion is the Laravel version.
+	LaravelVersion *string `json:"laravel_version,omitempty"`
 }
 
 // Block is a feed IP or CIDR entry and its Unix expiry.
 type Block struct {
-	Value     string `json:"value"`
-	ExpiresAt int64  `json:"expires_at"`
+	// Value is the blocked IP address or CIDR.
+	Value string `json:"value"`
+	// ExpiresAt is the Unix expiry.
+	ExpiresAt int64 `json:"expires_at"`
 }
 
 // Command is a security feed command.
 type Command struct {
-	ID       string          `json:"id"`
-	Type     string          `json:"type"`
-	User     json.RawMessage `json:"user"`
-	IssuedAt int64           `json:"issued_at"`
+	// ID is the identifier.
+	ID string `json:"id"`
+	// Type is the command type.
+	Type string `json:"type"`
+	// User is the user identifier.
+	User json.RawMessage `json:"user"`
+	// IssuedAt is the Unix issue time.
+	IssuedAt int64 `json:"issued_at"`
 }
 
 // Feed contains security blocks and commands.
 type Feed struct {
-	Blocks   []Block   `json:"blocks"`
+	// Blocks is the blocked addresses.
+	Blocks []Block `json:"blocks"`
+	// Commands is the security commands.
 	Commands []Command `json:"commands"`
-	Refresh  int       `json:"refresh"`
+	// Refresh is the refresh interval.
+	Refresh int `json:"refresh"`
 }
 
 // Ack is the outcome of a security command.
 type Ack struct {
+	// Status is the status.
 	Status string `json:"status"`
+	// Result is the acknowledgement result.
 	Result string `json:"result"`
 }
 
@@ -308,8 +431,11 @@ func (a Ack) Validate() error {
 
 // Result contains the ingest response counters.
 type Result struct {
+	// Written is the number written.
 	Written int `json:"written"`
-	Queued  int `json:"queued"`
+	// Queued is the number queued.
+	Queued int `json:"queued"`
+	// Dropped is the number dropped.
 	Dropped int `json:"dropped"`
 }
 

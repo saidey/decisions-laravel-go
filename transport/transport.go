@@ -20,6 +20,7 @@ import (
 	"github.com/saidey/decisions-laravel-go/wire"
 )
 
+// Version is the client protocol version.
 const Version = "0.1.0"
 
 // Transport sends a batch without retrying.
@@ -28,15 +29,25 @@ type Transport interface {
 }
 
 // ErrBatchTooLarge indicates that a batch must be split before sending.
-type ErrBatchTooLarge struct{ Records, Bytes int }
+type ErrBatchTooLarge struct {
+	// Records is the number of records in the batch.
+	Records int
+	// Bytes is the encoded batch size in bytes.
+	Bytes int
+}
 
+// Error describes the oversized batch.
 func (e *ErrBatchTooLarge) Error() string {
 	return fmt.Sprintf("batch too large: %d records, %d bytes", e.Records, e.Bytes)
 }
 
 // StatusError reports an unsuccessful HTTP status without exposing response data.
-type StatusError struct{ Code int }
+type StatusError struct {
+	// Code is the HTTP status code.
+	Code int
+}
 
+// Error describes the HTTP status.
 func (e *StatusError) Error() string { return fmt.Sprintf("transport: HTTP status %d", e.Code) }
 
 // Option configures an HTTP transport.
@@ -50,6 +61,32 @@ type HTTP struct {
 	base   string
 	token  string
 	client *http.Client
+}
+
+// String returns a credential-free representation.
+func (h *HTTP) String() string { return "HTTP{[REDACTED]}" }
+
+// GoString returns a credential-free representation.
+func (h *HTTP) GoString() string { return h.String() }
+
+// ResponseTooLarge reports a decoded response exceeding its limit.
+type ResponseTooLarge struct {
+	// Limit is the maximum response size in bytes.
+	Limit int64
+}
+
+// Error describes the exceeded response limit.
+func (e *ResponseTooLarge) Error() string { return fmt.Sprintf("response exceeds %d bytes", e.Limit) }
+
+func decodeResponse(r io.Reader, limit int64, v any) error {
+	b, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return err
+	}
+	if int64(len(b)) > limit {
+		return &ResponseTooLarge{Limit: limit}
+	}
+	return json.NewDecoder(bytes.NewReader(b)).Decode(v)
 }
 
 // NewHTTP constructs a transport. Plain HTTP is restricted to loopback hosts.
@@ -125,7 +162,7 @@ func (h *HTTP) Send(ctx context.Context, b wire.Batch) (wire.Result, error) {
 		return result, err
 	}
 	defer resp.Body.Close()
-	err = json.NewDecoder(resp.Body).Decode(&result)
+	err = decodeResponse(resp.Body, 64*1024, &result)
 	if errors.Is(err, io.EOF) {
 		err = nil
 	}
@@ -140,7 +177,7 @@ func (h *HTTP) FetchSecurity(ctx context.Context) (wire.Feed, error) {
 		return feed, err
 	}
 	defer resp.Body.Close()
-	err = json.NewDecoder(resp.Body).Decode(&feed)
+	err = decodeResponse(resp.Body, 1024*1024, &feed)
 	return feed, err
 }
 
@@ -167,8 +204,10 @@ func (h *HTTP) Ack(ctx context.Context, id string, a wire.Ack) error {
 
 // FakeResponse is one programmed Send outcome.
 type FakeResponse struct {
+	// Result is the programmed ingest result.
 	Result wire.Result
-	Err    error
+	// Err is the programmed transport error.
+	Err error
 }
 
 // Fake records independent snapshots of batches and returns programmed outcomes in order.

@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 )
 
+// Marker replaces sensitive values.
 const Marker = "[REDACTED]"
 
 // Scrubber handles value-shaped sensitive data. Field redaction always runs independently.
@@ -18,11 +19,28 @@ type Scrubber interface{ Scrub(string) string }
 
 // Options controls additional field names and opt-in capture.
 type Options struct {
-	Fields, Headers                                                                      []string
-	ReplaceFields, ReplaceHeaders                                                        bool
-	CapturePayloads, CaptureBindings, CaptureSource, CaptureUserDetails, CaptureSecurity bool
-	Scrubber                                                                             Scrubber
-	ScrubValues                                                                          bool
+	// Fields lists additional sensitive field names.
+	Fields []string
+	// Headers lists additional sensitive header names.
+	Headers []string
+	// ReplaceFields replaces the default sensitive fields with Fields.
+	ReplaceFields bool
+	// ReplaceHeaders replaces the default sensitive headers with Headers.
+	ReplaceHeaders bool
+	// CapturePayloads permits request payload capture.
+	CapturePayloads bool
+	// CaptureBindings permits query binding capture.
+	CaptureBindings bool
+	// CaptureSource permits source capture.
+	CaptureSource bool
+	// CaptureUserDetails permits user name and email capture.
+	CaptureUserDetails bool
+	// CaptureSecurity permits security field capture.
+	CaptureSecurity bool
+	// Scrubber applies value-shaped redaction.
+	Scrubber Scrubber
+	// ScrubValues enables value-shaped redaction.
+	ScrubValues bool
 }
 
 // Redactor is safe for concurrent use when its Scrubber is safe for concurrent use.

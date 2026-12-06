@@ -212,3 +212,172 @@ func TestRecordCountBoundary(t *testing.T) {
 		t.Fatal(count)
 	}
 }
+
+type slowMarshaler struct{}
+
+func (slowMarshaler) MarshalJSON() ([]byte, error) {
+	time.Sleep(5 * time.Second)
+	return []byte(`null`), nil
+}
+
+func TestPrivacyRecording(t *testing.T) {
+	cfg := testConfig()
+	cfg.Capture.Payloads = true
+	cfg.Capture.PayloadExcept = []string{"bank/*"}
+	f := transport.NewFake()
+	c, err := New(cfg, WithTransport(f))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := strings.Join([]string{"password", "=", "samplevalue"}, "")
+	email := strings.Join([]string{"person", "example.invalid"}, "@")
+	events := []map[string]any{
+		{"t": "log", "message": secret + " " + email, "context": map[string]any{"nested": email}},
+		{"t": "cache", "key": "session:abc"}, {"t": "http", "url": "https://example.invalid/path?q=visible"},
+		{"t": "query", "sql": "select * from x where name = ?", "bindings": []any{"visible"}},
+		{"t": "request", "path": "/bank/transfer", "payload": map[string]any{"amount": "visible"}},
+		{"t": "exception", "message": "SQLSTATE[123] visible"},
+	}
+	for _, event := range events {
+		c.Record(context.Background(), event)
+	}
+	if err := c.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	records := f.Batches()[0].Records
+	if len(records) != len(events) {
+		t.Fatalf("got %d", len(records))
+	}
+	if strings.Contains(string(records[0]), "samplevalue") || strings.Contains(string(records[0]), email) {
+		t.Fatal(string(records[0]))
+	}
+	if !strings.Contains(string(records[1]), "[REDACTED]") || strings.Contains(string(records[2]), "visible") || strings.Contains(string(records[3]), "bindings") || strings.Contains(string(records[4]), "visible") || strings.Contains(string(records[5]), "visible") {
+		t.Fatalf("privacy failure: %s", records)
+	}
+}
+func TestBoundedRecordInput(t *testing.T) {
+	f := transport.NewFake()
+	c, _ := New(testConfig(), WithTransport(f))
+	start := time.Now()
+	c.Record(context.Background(), map[string]any{"t": "log", "message": strings.Repeat("x", 50<<20)})
+	c.Record(context.Background(), map[string]any{"t": "log", "context": slowMarshaler{}})
+	if time.Since(start) > time.Second || c.Dropped() != 2 {
+		t.Fatalf("elapsed %v dropped %d", time.Since(start), c.Dropped())
+	}
+	c.Close(context.Background())
+}
+func TestClientCredentialFormatting(t *testing.T) {
+	cfg := testConfig()
+	cfg.Token = strings.Join([]string{"token", wire.NewTraceID()}, "-")
+	cfg.AppKey = strings.Join([]string{"key", wire.NewTraceID()}, "-")
+	c, _ := New(cfg, WithTransport(transport.NewFake()))
+	defer c.Close(context.Background())
+	for _, v := range []any{c, struct{ Client *Client }{c}} {
+		for _, format := range []string{"%v", "%+v", "%#v", "%s"} {
+			s := fmt.Sprintf(format, v)
+			if strings.Contains(s, cfg.Token) || strings.Contains(s, cfg.AppKey) {
+				t.Fatal(s)
+			}
+		}
+	}
+}
+func TestQueryMaskRecording(t *testing.T) {
+	cfg := testConfig()
+	cfg.Capture.Bindings = true
+	cfg.Capture.BindingStrings = "mask"
+	f := transport.NewFake()
+	c, _ := New(cfg, WithTransport(f))
+	c.Record(context.Background(), map[string]any{"t": "query", "sql": "select * from x where name = ?", "bindings": []any{"visible"}})
+	c.Close(context.Background())
+	b := string(f.Batches()[0].Records[0])
+	if strings.Contains(b, "visible") || !strings.Contains(b, "?") {
+		t.Fatal(b)
+	}
+}
+
+func TestWireQueryAndSessionPrefix(t *testing.T) {
+	cfg := testConfig()
+	cfg.Capture.CacheKeys = true
+	cfg.Capture.SessionPrefixes = []string{"custom:"}
+	cfg.Capture.Bindings = true
+	cfg.Capture.BindingStrings = "mask"
+	f := transport.NewFake()
+	c, _ := New(cfg, WithTransport(f))
+	c.Record(context.Background(), wire.Query{Event: wire.Event{T: wire.TypeQuery}, SQL: "select * from x where name = ?", Bindings: []any{"visible"}})
+	c.Record(context.Background(), wire.Cache{Event: wire.Event{T: wire.TypeCache}, Key: "custom:visible"})
+	c.Close(context.Background())
+	records := f.Batches()[0].Records
+	if len(records) != 2 || strings.Contains(string(records[0]), "visible") || !strings.Contains(string(records[1]), "[REDACTED]") {
+		t.Fatalf("%s", records)
+	}
+}
+
+func TestRequestPayloadExcept(t *testing.T) {
+	for _, tt := range []struct {
+		name, path, pattern string
+		capture, excluded   bool
+	}{
+		{"wildcard probe", "/bank/transfer", "bank/*", true, true},
+		{"exact", "/login", "login", true, true},
+		{"exact boundary", "/login2", "login", true, false},
+		{"case sensitive", "/Bank/transfer", "bank/*", true, false},
+		{"all", "/anything/here", "*", true, true},
+		{"nonmatching", "/other", "bank/*", true, false},
+		{"disabled", "/other", "bank/*", false, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := testConfig()
+			cfg.Capture.Payloads = tt.capture
+			cfg.Capture.PayloadExcept = []string{tt.pattern}
+			f := transport.NewFake()
+			c, err := New(cfg, WithTransport(f))
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.Record(context.Background(), map[string]any{"t": "request", "path": tt.path, "payload": map[string]any{"amount": "visible"}})
+			if err := c.Close(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			records := f.Batches()[0].Records
+			var got map[string]any
+			if err := json.Unmarshal(records[0], &got); err != nil {
+				t.Fatal(err)
+			}
+			_, present := got["payload"]
+			if present == tt.excluded {
+				t.Fatalf("payload present = %v: %s", present, records[0])
+			}
+		})
+	}
+}
+
+func TestCyclicRecordInput(t *testing.T) {
+	type node struct{ Next *node }
+	n := &node{}
+	n.Next = n
+	m := map[string]any{}
+	m["self"] = m
+	s := make([]any, 1)
+	s[0] = s
+	var root any
+	root = &root
+	for name, input := range map[string]any{"struct pointer": map[string]any{"t": "log", "context": n}, "map interface": map[string]any{"t": "log", "context": m}, "slice": map[string]any{"t": "log", "context": s}, "root pointer interface": root} {
+		t.Run(name, func(t *testing.T) {
+			c, err := New(testConfig(), WithTransport(transport.NewFake()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close(context.Background())
+			done := make(chan struct{})
+			go func() { c.Record(context.Background(), input); close(done) }()
+			select {
+			case <-done:
+				if c.Dropped() != 1 {
+					t.Fatalf("dropped %d", c.Dropped())
+				}
+			case <-time.After(100 * time.Millisecond):
+				t.Fatal("Record did not return")
+			}
+		})
+	}
+}

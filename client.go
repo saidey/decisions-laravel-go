@@ -19,9 +19,14 @@ import (
 // Option configures a client dependency.
 type Option func(*Client)
 
+// WithTransport sets the delivery transport.
 func WithTransport(t transport.Transport) Option { return func(c *Client) { c.transport = t } }
-func WithRedactor(r *redact.Redactor) Option     { return func(c *Client) { c.redactor = r } }
-func WithClock(clock func() time.Time) Option    { return func(c *Client) { c.clock = clock } }
+
+// WithRedactor sets the record redactor.
+func WithRedactor(r *redact.Redactor) Option { return func(c *Client) { c.redactor = r } }
+
+// WithClock sets the event clock.
+func WithClock(clock func() time.Time) Option { return func(c *Client) { c.clock = clock } }
 
 // WithIgnoredErrors registers sentinel errors suppressed by CaptureError.
 func WithIgnoredErrors(errs ...error) Option {
@@ -31,6 +36,7 @@ func WithIgnoredErrors(errs ...error) Option {
 // WithRandSource sets the sampling source; the client serializes access to it.
 func WithRandSource(src rand.Source) Option { return func(c *Client) { c.rng = rand.New(src) } }
 
+// Client captures and asynchronously exports monitoring records.
 type Client struct {
 	cfg           Config
 	transport     transport.Transport
@@ -70,7 +76,7 @@ func New(cfg Config, opts ...Option) (*Client, error) {
 		return nil, errors.New("invalid client option")
 	}
 	if c.redactor == nil {
-		c.redactor = redact.New(redact.Options{CapturePayloads: cfg.Capture.Payloads, CaptureBindings: cfg.Capture.Bindings, CaptureSource: cfg.Capture.Source, CaptureUserDetails: cfg.UserDetails, CaptureSecurity: cfg.Security.Capture})
+		c.redactor = redact.New(redact.Options{CapturePayloads: cfg.Capture.Payloads, CaptureBindings: cfg.Capture.Bindings, CaptureSource: cfg.Capture.Source, CaptureUserDetails: cfg.UserDetails, CaptureSecurity: cfg.Security.Capture, ScrubValues: true, Scrubber: redact.Scrub{}})
 	}
 	if c.transport == nil {
 		var err error
@@ -88,7 +94,8 @@ func New(cfg Config, opts ...Option) (*Client, error) {
 	return c, nil
 }
 
-// Record captures a wire event without waiting for delivery.
+// Record captures a wire event struct or map[string]any without waiting for delivery.
+// Values must be bounded JSON data; custom marshalers are rejected.
 func (c *Client) Record(ctx context.Context, event any) {
 	if !c.cfg.Enabled {
 		return
@@ -101,6 +108,10 @@ func (c *Client) Record(ctx context.Context, event any) {
 	}
 	c.mu.Unlock()
 	if ignoredTrace(ctx) {
+		return
+	}
+	if !boundedEvent(event) {
+		c.dropped.Add(1)
 		return
 	}
 	raw, err := json.Marshal(event)
@@ -141,6 +152,7 @@ func (c *Client) Record(ctx context.Context, event any) {
 	} else if trace := TraceFrom(ctx); trace != "" {
 		m["trace"] = trace
 	}
+	c.applyPrivacy(m, typ)
 	encoded, ok := c.redactor.Record(m)
 	if !ok {
 		c.dropped.Add(1)
@@ -267,6 +279,8 @@ func (c *Client) Close(ctx context.Context) error {
 	}
 	return c.Flush(ctx)
 }
+
+// Dropped returns the number of discarded records.
 func (c *Client) Dropped() uint64 { return c.dropped.Load() }
 func match(patterns []string, value string, trim bool) bool {
 	if trim {
@@ -305,9 +319,17 @@ func match(patterns []string, value string, trim bool) bool {
 	}
 	return false
 }
-func (c *Client) IgnorePath(s string) bool    { return match(c.cfg.IgnorePaths, s, true) }
+
+// IgnorePath reports whether a path is ignored.
+func (c *Client) IgnorePath(s string) bool { return match(c.cfg.IgnorePaths, s, true) }
+
+// IgnoreCommand reports whether a command is ignored.
 func (c *Client) IgnoreCommand(s string) bool { return match(c.cfg.IgnoreCommands, s, false) }
-func (c *Client) IgnoreJob(s string) bool     { return match(c.cfg.IgnoreJobs, s, false) }
+
+// IgnoreJob reports whether a job is ignored.
+func (c *Client) IgnoreJob(s string) bool { return match(c.cfg.IgnoreJobs, s, false) }
+
+// IgnoreError reports whether an error is ignored.
 func (c *Client) IgnoreError(err error) bool {
 	if err == nil {
 		return false
@@ -333,3 +355,9 @@ func (c *Client) RequestCaptureConfig() (CaptureConfig, SecurityConfig, bool) {
 	security.WatchedModels = append([]string(nil), security.WatchedModels...)
 	return capture, security, c.cfg.UserDetails
 }
+
+// String returns a credential-free representation.
+func (c *Client) String() string { return "Client{[REDACTED]}" }
+
+// GoString returns a credential-free representation.
+func (c *Client) GoString() string { return c.String() }
