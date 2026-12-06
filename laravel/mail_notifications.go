@@ -27,6 +27,7 @@ func WrapMailTransport(c *decisions.Client, transport mail.Transport) mail.Trans
 	return wrapped
 }
 
+// Send forwards delivery and records its outcome.
 func (t *recordingMailTransport) Send(ctx context.Context, email *mail.Email) error {
 	start := time.Now()
 	ctx, captured := deliveryContext(ctx)
@@ -48,6 +49,7 @@ type recordingQueuedMailTransport struct {
 	queue mail.QueueRecorder
 }
 
+// RecordQueued forwards queue recording to the underlying transport.
 func (t *recordingQueuedMailTransport) RecordQueued(ctx context.Context, email mail.QueuedEmail) error {
 	return t.queue.RecordQueued(ctx, email)
 }

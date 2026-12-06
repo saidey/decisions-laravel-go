@@ -20,12 +20,19 @@ type SecuritySensor struct {
 
 // Posture contains application-owned configuration; unknown values may be nil.
 type Posture struct {
-	Debug          any
-	Environment    any
-	SessionSecure  any
-	HTTPSForced    bool
-	ClientVersion  string
-	PHPVersion     string
+	// Debug is the application debug setting.
+	Debug any
+	// Environment is the application environment.
+	Environment any
+	// SessionSecure is the secure session setting.
+	SessionSecure any
+	// HTTPSForced indicates whether HTTPS is forced.
+	HTTPSForced bool
+	// ClientVersion is the client version.
+	ClientVersion string
+	// PHPVersion is the PHP version.
+	PHPVersion string
+	// LaravelVersion is the Laravel version.
 	LaravelVersion string
 }
 
@@ -72,11 +79,16 @@ func SecurityProbe(path string, probes []string) bool {
 // SecurityRequest describes the response and the route information available to the caller.
 type SecurityRequest struct {
 	SecurityContext
-	Status      int
-	Path        string
-	Route       string
+	// Status is the response status.
+	Status int
+	// Path is the request path.
+	Path string
+	// Route is the route name, when available.
+	Route string
+	// ThrottleKey is the optional rate-limit key.
 	ThrottleKey *string
-	Probes      []string
+	// Probes overrides the default scanner probe patterns.
+	Probes []string
 }
 
 // RecordSecurityRequest records PHP's status and scanner security signals.
@@ -145,10 +157,14 @@ func RecordTwoFactorDisabled(ctx context.Context, c *Client, info SecurityContex
 
 // TokenMetadata contains only the token model fields PHP exports, never its value.
 type TokenMetadata struct {
-	TokenableID   any
+	// TokenableID is the token owner identifier.
+	TokenableID any
+	// TokenableType is the token owner type.
 	TokenableType string
-	Name          string
-	Abilities     []string
+	// Name is the token name.
+	Name string
+	// Abilities lists the token abilities.
+	Abilities []string
 }
 
 func recordToken(ctx context.Context, c *Client, info SecurityContext, token TokenMetadata, kind string) {

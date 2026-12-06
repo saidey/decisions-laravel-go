@@ -19,7 +19,8 @@ type SecurityContext struct {
 	// User is the authenticated user identifier, when present.
 	User string
 	// IP and UserAgent describe the current request, if any.
-	IP        string
+	IP string
+	// UserAgent is the current request user agent, if any.
 	UserAgent string
 }
 

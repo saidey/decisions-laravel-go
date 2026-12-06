@@ -33,6 +33,8 @@ func WrapCacheStore(c *decisions.Client, store cache.Store, name string) cache.S
 func (s *recordingStore) record(ctx context.Context, op, key string, start time.Time) {
 	decisions.RecordCache(ctx, s.client, op, key, s.name, float64(time.Since(start))/float64(time.Millisecond))
 }
+
+// Get reads a value and records a hit or miss.
 func (s *recordingStore) Get(ctx context.Context, key string) ([]byte, error) {
 	start := time.Now()
 	value, err := s.Store.Get(ctx, key)
@@ -45,6 +47,8 @@ func (s *recordingStore) Get(ctx context.Context, key string) ([]byte, error) {
 	}
 	return value, err
 }
+
+// Put writes a value and records successful writes.
 func (s *recordingStore) Put(ctx context.Context, key string, value []byte, ttl time.Duration) error {
 	start := time.Now()
 	err := s.Store.Put(ctx, key, value, ttl)
@@ -53,6 +57,8 @@ func (s *recordingStore) Put(ctx context.Context, key string, value []byte, ttl 
 	}
 	return err
 }
+
+// CompareAndSwap records successful swaps.
 func (s *recordingStore) CompareAndSwap(ctx context.Context, key string, old, value []byte, ttl time.Duration) (bool, error) {
 	start := time.Now()
 	ok, err := s.Store.CompareAndSwap(ctx, key, old, value, ttl)
@@ -61,6 +67,8 @@ func (s *recordingStore) CompareAndSwap(ctx context.Context, key string, old, va
 	}
 	return ok, err
 }
+
+// Increment records successful increments.
 func (s *recordingStore) Increment(ctx context.Context, key string, by int64) (int64, bool, error) {
 	start := time.Now()
 	n, ok, err := s.Store.Increment(ctx, key, by)
@@ -69,6 +77,8 @@ func (s *recordingStore) Increment(ctx context.Context, key string, by int64) (i
 	}
 	return n, ok, err
 }
+
+// Forget records successful removals.
 func (s *recordingStore) Forget(ctx context.Context, key string) error {
 	start := time.Now()
 	err := s.Store.Forget(ctx, key)
@@ -84,6 +94,7 @@ type recordingManyStore struct {
 	many cache.ManyStore
 }
 
+// GetMany records hits and misses for returned values.
 func (s *recordingManyStore) GetMany(ctx context.Context, keys []string) ([][]byte, error) {
 	start := time.Now()
 	values, err := s.many.GetMany(ctx, keys)
@@ -101,6 +112,8 @@ func (s *recordingManyStore) GetMany(ctx context.Context, keys []string) ([][]by
 	}
 	return values, err
 }
+
+// PutMany records successful writes.
 func (s *recordingManyStore) PutMany(ctx context.Context, values map[string][]byte, ttl time.Duration) error {
 	start := time.Now()
 	err := s.many.PutMany(ctx, values, ttl)
@@ -117,6 +130,7 @@ type recordingPruningStore struct {
 	pruning cache.PruningStore
 }
 
+// Prune forwards pruning to the underlying store.
 func (s *recordingPruningStore) Prune(ctx context.Context) error { return s.pruning.Prune(ctx) }
 
 type recordingManyPruningStore struct {
@@ -124,4 +138,5 @@ type recordingManyPruningStore struct {
 	pruning cache.PruningStore
 }
 
+// Prune forwards pruning to the underlying store.
 func (s *recordingManyPruningStore) Prune(ctx context.Context) error { return s.pruning.Prune(ctx) }

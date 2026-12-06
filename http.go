@@ -27,6 +27,7 @@ func NewTransport(c *Client, next http.RoundTripper) http.RoundTripper {
 	return &recordingTransport{client: c, next: next, ingestHost: host}
 }
 
+// RoundTrip forwards the request and records its timing.
 func (t *recordingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if t.ingestHost != "" && strings.EqualFold(req.URL.Hostname(), t.ingestHost) {
 		return t.next.RoundTrip(req)

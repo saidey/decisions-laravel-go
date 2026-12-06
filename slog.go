@@ -38,9 +38,13 @@ func NewSlogHandler(c *Client, next slog.Handler, opts ...SlogOption) slog.Handl
 	}
 	return h
 }
+
+// Enabled reports whether forwarding or capture accepts the level.
 func (h *slogHandler) Enabled(ctx context.Context, level slog.Level) bool {
 	return h.next.Enabled(ctx, level) || (h.client.cfg.Enabled && ctx.Value(clientKey) != true && level >= h.level)
 }
+
+// Handle forwards and captures an eligible log record.
 func (h *slogHandler) Handle(ctx context.Context, r slog.Record) error {
 	var err error
 	if h.next.Enabled(ctx, r.Level) {
@@ -108,6 +112,8 @@ func addSlogAttr(dst map[string]any, groups []string, a slog.Attr, channel *stri
 		target[a.Key] = a.Value.Any()
 	}
 }
+
+// WithAttrs returns a handler with additional attributes.
 func (h *slogHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	n := *h
 	n.next = h.next.WithAttrs(attrs)
@@ -117,6 +123,8 @@ func (h *slogHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	}
 	return &n
 }
+
+// WithGroup returns a handler with an additional group.
 func (h *slogHandler) WithGroup(name string) slog.Handler {
 	if name == "" {
 		return h
