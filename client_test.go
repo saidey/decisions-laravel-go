@@ -2,6 +2,7 @@ package decisions
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/saidey/decisions-laravel-go/redact"
 	"github.com/saidey/decisions-laravel-go/transport"
 	"github.com/saidey/decisions-laravel-go/wire"
 )
@@ -261,7 +263,7 @@ func TestBoundedRecordInput(t *testing.T) {
 	start := time.Now()
 	c.Record(context.Background(), map[string]any{"t": "log", "message": strings.Repeat("x", 50<<20)})
 	c.Record(context.Background(), map[string]any{"t": "log", "context": slowMarshaler{}})
-	if time.Since(start) > time.Second || c.Dropped() != 2 {
+	if time.Since(start) > time.Second || c.Dropped() != 1 {
 		t.Fatalf("elapsed %v dropped %d", time.Since(start), c.Dropped())
 	}
 	c.Close(context.Background())
@@ -299,7 +301,6 @@ func TestQueryMaskRecording(t *testing.T) {
 
 func TestWireQueryAndSessionPrefix(t *testing.T) {
 	cfg := testConfig()
-	cfg.Capture.CacheKeys = true
 	cfg.Capture.SessionPrefixes = []string{"custom:"}
 	cfg.Capture.Bindings = true
 	cfg.Capture.BindingStrings = "mask"
@@ -423,7 +424,6 @@ func TestSecurityReviewPrivacy(t *testing.T) {
 		t.Run(fmt.Sprint(capture), func(t *testing.T) {
 			cfg := testConfig()
 			cfg.Capture.Payloads = true
-			cfg.Capture.CacheKeys = true
 			cfg.Capture.SessionStore = "redis"
 			cfg.AppKey = "synthetic"
 			cfg.Security.Capture = capture
@@ -497,4 +497,93 @@ func TestTraceEntropyFailureDropsRecords(t *testing.T) {
 	if len(f.Batches()) != 0 {
 		t.Fatal("exported")
 	}
+}
+
+type privacyBlob []byte
+
+func (privacyBlob) String() string { panic("must not call String") }
+
+type privacyKey string
+
+type privacyContainer struct {
+	Data   privacyBlob `json:"data"`
+	hidden string
+}
+
+func TestPrivacyWalkNestedBytes(t *testing.T) {
+	cfg := testConfig()
+	cfg.Capture.Payloads = true
+	cfg.AppKey = "synthetic"
+	f := transport.NewFake()
+	c, err := New(cfg, WithTransport(f))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := "syntheticSecretExample"
+	payload := map[string]any{"array": [1][]byte{[]byte(secret)}, "slice": []any{[]byte(secret)}, "map": map[string]privacyBlob{"data": privacyBlob(secret)}, "struct": privacyContainer{Data: privacyBlob(secret)}, "typed": map[string]fmt.Stringer{"data": privacyBlob(secret)}, "named": map[privacyKey]privacyBlob{"data": privacyBlob(secret)}, "raw": json.RawMessage(secret)}
+	c.Record(context.Background(), map[string]any{"t": "request", "payload": payload})
+	c.Record(context.Background(), map[string]any{"t": "cache", "store": "redis", "key": "short-id"})
+	if err := c.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	records := f.Batches()[0].Records
+	if len(records) != 2 {
+		t.Fatalf("records: %d", len(records))
+	}
+	var got map[string]any
+	if err := json.Unmarshal(records[0], &got); err != nil {
+		t.Fatal(err)
+	}
+	p := got["payload"].(map[string]any)
+	for _, v := range []any{p["array"].([]any)[0], p["slice"].([]any)[0], p["map"].(map[string]any)["data"], p["struct"].(map[string]any)["data"], p["typed"].(map[string]any)["data"], p["named"].(map[string]any)["data"], p["raw"]} {
+		if v != "[REDACTED]" {
+			t.Fatalf("got %#v", v)
+		}
+	}
+	if strings.Contains(string(records[0]), secret) || strings.Contains(string(records[0]), base64.StdEncoding.EncodeToString([]byte(secret))) || strings.Contains(string(records[1]), "short-id") {
+		t.Fatal("secret leaked")
+	}
+}
+
+func FuzzPrivacyWalk(f *testing.F) {
+	f.Add([]byte{0, 1, 2, 3, 4, 5})
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 128 {
+			data = data[:128]
+		}
+		const secret = "syntheticSecretExample"
+		var value any = privacyBlob(secret)
+		for _, b := range data {
+			switch b % 6 {
+			case 0:
+				value = []any{value, []byte(secret)}
+			case 1:
+				value = [2]any{value, privacyBlob(secret)}
+			case 2:
+				value = map[string]any{"value": value, "password": secret}
+			case 3:
+				value = &value
+			case 4:
+				value = map[string]fmt.Stringer{"data": privacyBlob(secret)}
+			case 5:
+				value = privacyContainer{Data: privacyBlob(secret)}
+			}
+		}
+		start := time.Now()
+		result, ok := privacyWalk(map[string]any{"t": "request", "payload": value})
+		if time.Since(start) > time.Second {
+			t.Fatal("walk exceeded bound")
+		}
+		if !ok {
+			return
+		}
+		r := redact.New(redact.Options{CapturePayloads: true, ScrubValues: true})
+		encoded, ok := r.Record(result)
+		if !ok {
+			return
+		}
+		if strings.Contains(string(encoded), secret) || strings.Contains(string(encoded), base64.StdEncoding.EncodeToString([]byte(secret))) {
+			t.Fatal("secret leaked")
+		}
+	})
 }

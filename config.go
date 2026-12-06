@@ -63,8 +63,6 @@ type SecurityConfig struct {
 
 // CaptureConfig controls optional capture of potentially sensitive data.
 type CaptureConfig struct {
-	// CacheKeys enables capture of scrubbed cache keys.
-	CacheKeys bool
 	// SessionStore identifies the session cache store.
 	SessionStore string
 	// SessionDriver identifies the session driver.
@@ -100,7 +98,7 @@ func ConfigFromEnv() Config {
 		Deploy:      os.Getenv("DECISIONS_DEPLOY"), Server: server,
 		UserDetails: envBool("DECISIONS_USER_DETAILS", false), BufferSize: 1000, Sample: sample,
 		Security: SecurityConfig{Capture: envBool("DECISIONS_SECURITY_CAPTURE", false), Enforce: envBool("DECISIONS_SECURITY_ENFORCE", false), IPHeader: os.Getenv("DECISIONS_SECURITY_IP_HEADER")},
-		Capture:  CaptureConfig{CacheKeys: envBool("DECISIONS_CAPTURE_CACHE_KEYS", false), PayloadExcept: splitList(os.Getenv("DECISIONS_CAPTURE_PAYLOAD_EXCEPT")), BindingStrings: envString("DECISIONS_CAPTURE_BINDING_STRINGS", "masked"), Source: envBool("DECISIONS_CAPTURE_SOURCE", false)},
+		Capture:  CaptureConfig{PayloadExcept: splitList(os.Getenv("DECISIONS_CAPTURE_PAYLOAD_EXCEPT")), BindingStrings: envString("DECISIONS_CAPTURE_BINDING_STRINGS", "masked"), Source: envBool("DECISIONS_CAPTURE_SOURCE", false)},
 		AppKey:   envString("DECISIONS_APP_KEY", os.Getenv("APP_KEY")), FlushInterval: time.Second, Timeout: time.Second,
 	}
 	if c.Token == "" {

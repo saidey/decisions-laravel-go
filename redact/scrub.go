@@ -175,8 +175,8 @@ type CacheOptions struct {
 	SessionDriver string
 }
 
-// CacheKey protects session keys and defaults to a keyed, truncated digest.
-func CacheKey(key string, appKey []byte, capture bool, options ...CacheOptions) string {
+// CacheKey protects keys with a keyed, truncated digest. Plaintext cache-key capture is intentionally not offered in v1.
+func CacheKey(key string, appKey []byte, options ...CacheOptions) string {
 	session := sessionRE.MatchString(key) || strings.HasPrefix(strings.ToLower(key), "session:")
 	for _, option := range options {
 		store := option.SessionStore
@@ -190,9 +190,6 @@ func CacheKey(key string, appKey []byte, capture bool, options ...CacheOptions) 
 		for _, prefix := range option.SessionPrefixes {
 			session = session || (prefix != "" && strings.HasPrefix(key, prefix))
 		}
-	}
-	if capture && !session {
-		return (Scrub{}).Scrub(key)
 	}
 	if len(appKey) == 0 {
 		return Marker

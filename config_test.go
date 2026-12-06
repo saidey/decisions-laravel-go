@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-var configEnv = []string{"DECISIONS_ENABLED", "DECISIONS_TOKEN", "DECISIONS_URL", "DECISIONS_ENVIRONMENT", "DECISIONS_DEPLOY", "DECISIONS_USER_DETAILS", "DECISIONS_SECURITY_CAPTURE", "DECISIONS_SECURITY_ENFORCE", "DECISIONS_SECURITY_IP_HEADER", "DECISIONS_CAPTURE_CACHE_KEYS", "DECISIONS_CAPTURE_PAYLOAD_EXCEPT", "DECISIONS_CAPTURE_BINDING_STRINGS", "DECISIONS_CAPTURE_SOURCE", "DECISIONS_APP_KEY", "APP_KEY", "APP_ENV"}
+var configEnv = []string{"DECISIONS_ENABLED", "DECISIONS_TOKEN", "DECISIONS_URL", "DECISIONS_ENVIRONMENT", "DECISIONS_DEPLOY", "DECISIONS_USER_DETAILS", "DECISIONS_SECURITY_CAPTURE", "DECISIONS_SECURITY_ENFORCE", "DECISIONS_SECURITY_IP_HEADER", "DECISIONS_CAPTURE_PAYLOAD_EXCEPT", "DECISIONS_CAPTURE_BINDING_STRINGS", "DECISIONS_CAPTURE_SOURCE", "DECISIONS_APP_KEY", "APP_KEY", "APP_ENV"}
 
 func cleanEnv(t *testing.T) {
 	t.Helper()
@@ -36,12 +36,12 @@ func TestDefaults(t *testing.T) {
 
 func TestEnvironment(t *testing.T) {
 	cleanEnv(t)
-	values := map[string]string{"DECISIONS_ENABLED": "yes", "DECISIONS_TOKEN": "synthetic-token", "DECISIONS_URL": "https://example.invalid", "DECISIONS_ENVIRONMENT": "test", "DECISIONS_DEPLOY": "revision", "DECISIONS_USER_DETAILS": "on", "DECISIONS_SECURITY_CAPTURE": "1", "DECISIONS_SECURITY_ENFORCE": "true", "DECISIONS_SECURITY_IP_HEADER": "edge-ip", "DECISIONS_CAPTURE_CACHE_KEYS": "yes", "DECISIONS_CAPTURE_PAYLOAD_EXCEPT": " one/*, , two/* ", "DECISIONS_CAPTURE_BINDING_STRINGS": "scrubbed", "DECISIONS_CAPTURE_SOURCE": "on", "DECISIONS_APP_KEY": "synthetic-app-value", "APP_KEY": "fallback", "APP_ENV": "fallback-env"}
+	values := map[string]string{"DECISIONS_ENABLED": "yes", "DECISIONS_TOKEN": "synthetic-token", "DECISIONS_URL": "https://example.invalid", "DECISIONS_ENVIRONMENT": "test", "DECISIONS_DEPLOY": "revision", "DECISIONS_USER_DETAILS": "on", "DECISIONS_SECURITY_CAPTURE": "1", "DECISIONS_SECURITY_ENFORCE": "true", "DECISIONS_SECURITY_IP_HEADER": "edge-ip", "DECISIONS_CAPTURE_PAYLOAD_EXCEPT": " one/*, , two/* ", "DECISIONS_CAPTURE_BINDING_STRINGS": "scrubbed", "DECISIONS_CAPTURE_SOURCE": "on", "DECISIONS_APP_KEY": "synthetic-app-value", "APP_KEY": "fallback", "APP_ENV": "fallback-env"}
 	for k, v := range values {
 		t.Setenv(k, v)
 	}
 	c := ConfigFromEnv()
-	checks := map[string]bool{"enabled": c.Enabled, "token": c.Token == values["DECISIONS_TOKEN"], "url": c.URL == values["DECISIONS_URL"], "environment": c.Environment == "test", "deploy": c.Deploy == "revision", "user": c.UserDetails, "capture": c.Security.Capture, "enforce": c.Security.Enforce, "header": c.Security.IPHeader == "edge-ip", "keys": c.Capture.CacheKeys, "except": reflect.DeepEqual(c.Capture.PayloadExcept, []string{"one/*", "two/*"}), "strings": c.Capture.BindingStrings == "scrubbed", "source": c.Capture.Source, "appkey": c.AppKey == "synthetic-app-value"}
+	checks := map[string]bool{"enabled": c.Enabled, "token": c.Token == values["DECISIONS_TOKEN"], "url": c.URL == values["DECISIONS_URL"], "environment": c.Environment == "test", "deploy": c.Deploy == "revision", "user": c.UserDetails, "capture": c.Security.Capture, "enforce": c.Security.Enforce, "header": c.Security.IPHeader == "edge-ip", "except": reflect.DeepEqual(c.Capture.PayloadExcept, []string{"one/*", "two/*"}), "strings": c.Capture.BindingStrings == "scrubbed", "source": c.Capture.Source, "appkey": c.AppKey == "synthetic-app-value"}
 	for name, ok := range checks {
 		t.Run(name, func(t *testing.T) {
 			if !ok {

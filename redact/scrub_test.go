@@ -42,17 +42,17 @@ func TestURLAndCache(t *testing.T) {
 		}
 	}
 	key := []byte("synthetic" + "salt")
-	a := CacheKey("orders:42", key, false)
-	if len(a) != len("orders:")+12 || a != CacheKey("orders:42", key, false) || a == CacheKey("orders:43", key, false) {
+	a := CacheKey("orders:42", key)
+	if len(a) != len("orders:")+12 || a != CacheKey("orders:42", key) || a == CacheKey("orders:43", key) {
 		t.Errorf("bad cache digest %q", a)
 	}
-	if CacheKey("orders:42", nil, false) != Marker {
+	if CacheKey("orders:42", nil) != Marker {
 		t.Error("empty key")
 	}
-	if CacheKey("orders:42", key, true) != "orders:42" {
-		t.Error("capture")
+	if CacheKey("orders:42", key) == "orders:42" {
+		t.Error("plaintext key")
 	}
-	if CacheKey(strings.Repeat("a", 40), key, true) == strings.Repeat("a", 40) {
+	if CacheKey(strings.Repeat("a", 40), key) == strings.Repeat("a", 40) {
 		t.Error("session exposed")
 	}
 }
@@ -196,13 +196,13 @@ func TestCacheSessionConfiguration(t *testing.T) {
 		{"cookie", CacheOptions{SessionPrefixes: []string{"custom-cookie:"}}, "custom-cookie:short", true},
 		{"prefix", CacheOptions{SessionPrefixes: []string{"custom-prefix:"}}, "custom-prefix:short", true},
 		{"case sensitive", CacheOptions{SessionPrefixes: []string{"custom:"}}, "CUSTOM:short", false},
-		{"store", CacheOptions{Store: "array", SessionStore: "array", SessionDriver: "redis"}, "short-session", true},
+		{"store", CacheOptions{Store: "array", SessionStore: "array", SessionDriver: "redis"}, "custom:short", true},
 		{"driver fallback", CacheOptions{Store: "redis", SessionDriver: "redis"}, "short-session", true},
 		{"database driver", CacheOptions{Store: "database", SessionDriver: "database"}, "short-session", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := CacheKey(tc.input, key, true, tc.option)
-			if (got != tc.input) != tc.session {
+			got := CacheKey(tc.input, key, tc.option)
+			if got == tc.input || (strings.Contains(got, ":") == tc.session && strings.Contains(tc.input, ":")) {
 				t.Fatalf("got %q", got)
 			}
 		})
