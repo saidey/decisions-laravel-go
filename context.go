@@ -13,6 +13,8 @@ const (
 	traceKey contextKey = iota
 	ignoreKey
 	phaseKey
+	userKey
+	clientKey
 )
 
 type traceState struct {
@@ -80,4 +82,15 @@ func (c *Client) WithPath(ctx context.Context, path string) context.Context {
 		return WithIgnoredTrace(ctx)
 	}
 	return ctx
+}
+
+// WithUser associates an identity with captures made using ctx.
+func WithUser(ctx context.Context, id, name, email string) context.Context {
+	return context.WithValue(ctx, userKey, userIdentity{id, name, email})
+}
+
+type userIdentity struct{ id, name, email string }
+
+func withClientContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, clientKey, true)
 }

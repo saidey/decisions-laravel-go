@@ -38,6 +38,8 @@ type Client struct {
 	clock         func() time.Time
 	rng           *rand.Rand
 	ignoredErrors []error
+	modulePrefix  string
+	swallowPanic  bool
 	mu            sync.Mutex
 	records       []json.RawMessage
 	bytes         int
@@ -233,7 +235,7 @@ func (c *Client) Flush(ctx context.Context) error {
 			continue
 		}
 		sendCtx, cancel := context.WithTimeout(ctx, c.cfg.Timeout)
-		result, err := c.transport.Send(sendCtx, b)
+		result, err := c.transport.Send(withClientContext(sendCtx), b)
 		cancel()
 		if err != nil {
 			c.dropped.Add(uint64(len(b.Records)))
@@ -310,8 +312,10 @@ func (c *Client) IgnoreError(err error) bool {
 	if err == nil {
 		return false
 	}
-	if match(c.cfg.IgnoreErrors, fmt.Sprintf("%T", err), false) {
-		return true
+	for e := err; e != nil; e = errors.Unwrap(e) {
+		if match(c.cfg.IgnoreErrors, fmt.Sprintf("%T", e), false) {
+			return true
+		}
 	}
 	for _, target := range c.ignoredErrors {
 		if target != nil && errors.Is(err, target) {
@@ -319,14 +323,6 @@ func (c *Client) IgnoreError(err error) bool {
 		}
 	}
 	return false
-}
-
-// CaptureError records an exception without stack capture.
-func (c *Client) CaptureError(ctx context.Context, err error) {
-	if err == nil || c.IgnoreError(err) {
-		return
-	}
-	c.Record(ctx, wire.Exception{Event: wire.Event{T: wire.TypeException}, Class: fmt.Sprintf("%T", err), Message: err.Error(), TraceFrames: []wire.TraceFrame{}})
 }
 
 // RequestCaptureConfig returns the request capture settings as an independent snapshot.

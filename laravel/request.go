@@ -52,6 +52,11 @@ func Middleware(c *decisions.Client, opts ...RequestOption) web.Middleware {
 		if capture.Payloads && !r.Is(capture.PayloadExcept...) {
 			payload = readPayload(r)
 		}
+		if o.user != nil {
+			if id, name, ok := o.user(ctx); ok {
+				ctx = decisions.WithUser(ctx, id, name, "")
+			}
+		}
 		ctx, end := decisions.WithPhase(ctx, "action")
 		r = r.WithContext(ctx)
 		res := next(r)
