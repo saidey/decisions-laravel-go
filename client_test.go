@@ -223,7 +223,7 @@ func (slowMarshaler) MarshalJSON() ([]byte, error) {
 func TestPrivacyRecording(t *testing.T) {
 	cfg := testConfig()
 	cfg.Capture.Payloads = true
-	cfg.Capture.PayloadExcept = []string{"account.secret", "items.*.private", "items.0.hidden"}
+	cfg.Capture.PayloadExcept = []string{"bank/*"}
 	f := transport.NewFake()
 	c, err := New(cfg, WithTransport(f))
 	if err != nil {
@@ -235,7 +235,7 @@ func TestPrivacyRecording(t *testing.T) {
 		{"t": "log", "message": secret + " " + email, "context": map[string]any{"nested": email}},
 		{"t": "cache", "key": "session:abc"}, {"t": "http", "url": "https://example.invalid/path?q=visible"},
 		{"t": "query", "sql": "select * from x where name = ?", "bindings": []any{"visible"}},
-		{"t": "request", "payload": map[string]any{"account": map[string]any{"secret": "visible"}, "items": []any{map[string]any{"private": "visible", "hidden": "visible"}}}},
+		{"t": "request", "path": "/bank/transfer", "payload": map[string]any{"amount": "visible"}},
 		{"t": "exception", "message": "SQLSTATE[123] visible"},
 	}
 	for _, event := range events {
@@ -309,5 +309,75 @@ func TestWireQueryAndSessionPrefix(t *testing.T) {
 	records := f.Batches()[0].Records
 	if len(records) != 2 || strings.Contains(string(records[0]), "visible") || !strings.Contains(string(records[1]), "[REDACTED]") {
 		t.Fatalf("%s", records)
+	}
+}
+
+func TestRequestPayloadExcept(t *testing.T) {
+	for _, tt := range []struct {
+		name, path, pattern string
+		capture, excluded   bool
+	}{
+		{"wildcard probe", "/bank/transfer", "bank/*", true, true},
+		{"exact", "/login", "login", true, true},
+		{"exact boundary", "/login2", "login", true, false},
+		{"case sensitive", "/Bank/transfer", "bank/*", true, false},
+		{"all", "/anything/here", "*", true, true},
+		{"nonmatching", "/other", "bank/*", true, false},
+		{"disabled", "/other", "bank/*", false, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := testConfig()
+			cfg.Capture.Payloads = tt.capture
+			cfg.Capture.PayloadExcept = []string{tt.pattern}
+			f := transport.NewFake()
+			c, err := New(cfg, WithTransport(f))
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.Record(context.Background(), map[string]any{"t": "request", "path": tt.path, "payload": map[string]any{"amount": "visible"}})
+			if err := c.Close(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			records := f.Batches()[0].Records
+			var got map[string]any
+			if err := json.Unmarshal(records[0], &got); err != nil {
+				t.Fatal(err)
+			}
+			_, present := got["payload"]
+			if present == tt.excluded {
+				t.Fatalf("payload present = %v: %s", present, records[0])
+			}
+		})
+	}
+}
+
+func TestCyclicRecordInput(t *testing.T) {
+	type node struct{ Next *node }
+	n := &node{}
+	n.Next = n
+	m := map[string]any{}
+	m["self"] = m
+	s := make([]any, 1)
+	s[0] = s
+	var root any
+	root = &root
+	for name, input := range map[string]any{"struct pointer": map[string]any{"t": "log", "context": n}, "map interface": map[string]any{"t": "log", "context": m}, "slice": map[string]any{"t": "log", "context": s}, "root pointer interface": root} {
+		t.Run(name, func(t *testing.T) {
+			c, err := New(testConfig(), WithTransport(transport.NewFake()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close(context.Background())
+			done := make(chan struct{})
+			go func() { c.Record(context.Background(), input); close(done) }()
+			select {
+			case <-done:
+				if c.Dropped() != 1 {
+					t.Fatalf("dropped %d", c.Dropped())
+				}
+			case <-time.After(100 * time.Millisecond):
+				t.Fatal("Record did not return")
+			}
+		})
 	}
 }

@@ -3,7 +3,8 @@ package decisions
 import (
 	"encoding/json"
 	"reflect"
-	"strconv"
+	"regexp"
+	"strings"
 
 	"github.com/saidey/decisions-laravel-go/redact"
 	"github.com/saidey/decisions-laravel-go/wire"
@@ -13,8 +14,8 @@ import (
 // and JSON-shaped maps are accepted; arbitrary marshalers cannot run here.
 func boundedEvent(event any) bool {
 	v := reflect.ValueOf(event)
-	for v.IsValid() && (v.Kind() == reflect.Interface || v.Kind() == reflect.Pointer) {
-		if v.IsNil() {
+	for derefs := 0; v.IsValid() && (v.Kind() == reflect.Interface || v.Kind() == reflect.Pointer); derefs++ {
+		if derefs > 20 || v.IsNil() {
 			return false
 		}
 		v = v.Elem()
@@ -23,6 +24,11 @@ func boundedEvent(event any) bool {
 		return false
 	}
 	budget := wire.MaxRecordBytes
+	type visit struct {
+		typ reflect.Type
+		ptr uintptr
+	}
+	active := make(map[visit]bool)
 	var check func(reflect.Value, int) bool
 	marshaler := reflect.TypeOf((*json.Marshaler)(nil)).Elem()
 	raw := reflect.TypeOf(json.RawMessage{})
@@ -31,8 +37,20 @@ func boundedEvent(event any) bool {
 			return false
 		}
 		for v.IsValid() && (v.Kind() == reflect.Interface || v.Kind() == reflect.Pointer) {
+			depth++
+			if depth > 20 {
+				return false
+			}
 			if v.IsNil() {
 				return true
+			}
+			if v.Kind() == reflect.Pointer {
+				k := visit{v.Type(), v.Pointer()}
+				if active[k] {
+					return false
+				}
+				active[k] = true
+				defer delete(active, k)
 			}
 			if v.Type().Implements(marshaler) {
 				return false
@@ -52,6 +70,14 @@ func boundedEvent(event any) bool {
 		budget -= 8
 		if budget < 0 {
 			return false
+		}
+		if (v.Kind() == reflect.Map || v.Kind() == reflect.Slice) && !v.IsNil() {
+			k := visit{v.Type(), v.Pointer()}
+			if active[k] {
+				return false
+			}
+			active[k] = true
+			defer delete(active, k)
 		}
 		switch v.Kind() {
 		case reflect.String:
@@ -109,13 +135,12 @@ func (c *Client) applyPrivacy(m map[string]any, typ string) {
 			m["url"] = redact.URL(s, true)
 		}
 	case wire.TypeRequest:
+		path, _ := m["path"].(string)
+		if !c.cfg.Capture.Payloads || payloadExcluded(path, c.cfg.Capture.PayloadExcept) {
+			delete(m, "payload")
+		}
 		if s, ok := m["path"].(string); ok {
 			m["path"] = redact.URL(s, false)
-		}
-		if !c.cfg.Capture.Payloads {
-			delete(m, "payload")
-		} else {
-			excludePayload(m["payload"], c.cfg.Capture.PayloadExcept, "")
 		}
 	case wire.TypeQuery:
 		sql, _ := m["sql"].(string)
@@ -141,27 +166,13 @@ func (c *Client) applyPrivacy(m map[string]any, typ string) {
 	}
 }
 
-func excludePayload(value any, patterns []string, prefix string) {
-	switch v := value.(type) {
-	case map[string]any:
-		for k, child := range v {
-			path := k
-			if prefix != "" {
-				path = prefix + "." + k
-			}
-			if match(patterns, path, false) {
-				delete(v, k)
-			} else {
-				excludePayload(child, patterns, path)
-			}
-		}
-	case []any:
-		for i, child := range v {
-			path := strconv.Itoa(i)
-			if prefix != "" {
-				path = prefix + "." + path
-			}
-			excludePayload(child, patterns, path)
+func payloadExcluded(path string, patterns []string) bool {
+	path = strings.TrimLeft(path, "/")
+	for _, pattern := range patterns {
+		expr := "^" + strings.ReplaceAll(regexp.QuoteMeta(pattern), `\*`, `(?s:.*)`) + "$"
+		if matched, _ := regexp.MatchString(expr, path); matched {
+			return true
 		}
 	}
+	return false
 }
