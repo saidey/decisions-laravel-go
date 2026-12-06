@@ -43,7 +43,7 @@ func TestURLAndCache(t *testing.T) {
 	}
 	key := []byte("synthetic" + "salt")
 	a := CacheKey("orders:42", key)
-	if len(a) != len("orders:")+12 || a != CacheKey("orders:42", key) || a == CacheKey("orders:43", key) {
+	if len(a) != 12 || a != CacheKey("orders:42", key) || a == CacheKey("orders:43", key) {
 		t.Errorf("bad cache digest %q", a)
 	}
 	if CacheKey("orders:42", nil) != Marker {
@@ -185,27 +185,13 @@ func TestSQLReferenceAndPlaceholderWalking(t *testing.T) {
 	}
 }
 
-func TestCacheSessionConfiguration(t *testing.T) {
-	key := []byte("synthetic" + "salt")
-	for _, tc := range []struct {
-		name    string
-		option  CacheOptions
-		input   string
-		session bool
-	}{
-		{"cookie", CacheOptions{SessionPrefixes: []string{"custom-cookie:"}}, "custom-cookie:short", true},
-		{"prefix", CacheOptions{SessionPrefixes: []string{"custom-prefix:"}}, "custom-prefix:short", true},
-		{"case sensitive", CacheOptions{SessionPrefixes: []string{"custom:"}}, "CUSTOM:short", false},
-		{"store", CacheOptions{Store: "array", SessionStore: "array", SessionDriver: "redis"}, "custom:short", true},
-		{"driver fallback", CacheOptions{Store: "redis", SessionDriver: "redis"}, "short-session", true},
-		{"database driver", CacheOptions{Store: "database", SessionDriver: "database"}, "short-session", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got := CacheKey(tc.input, key, tc.option)
-			if got == tc.input || (strings.Contains(got, ":") == tc.session && strings.Contains(tc.input, ":")) {
-				t.Fatalf("got %q", got)
-			}
-		})
+func TestCacheKeysOpaque(t *testing.T) {
+	key := []byte("synthetic-salt")
+	for _, input := range []string{"short-id:metadata", "user:42", strings.Repeat("a", 40), "session:short-id"} {
+		got := CacheKey(input, key)
+		if len(got) != 12 || strings.Trim(got, "0123456789abcdef") != "" {
+			t.Fatalf("cache key is not opaque: %q", got)
+		}
 	}
 }
 

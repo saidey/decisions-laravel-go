@@ -1,11 +1,14 @@
 package decisions
 
 import (
+	"bytes"
+	"encoding/json"
 	"math"
 	"net/url"
 	"reflect"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/saidey/decisions-laravel-go/redact"
 	"github.com/saidey/decisions-laravel-go/wire"
@@ -13,6 +16,7 @@ import (
 
 // privacyWalk converts bounded input to plain JSON values without calling user methods.
 // Cycles, excessive depth or size reject the record. Non-finite floats become null.
+// Structs with only unexported fields become empty objects, except time.Time.
 func privacyWalk(event any) (out map[string]any, ok bool) {
 	defer func() {
 		if recover() != nil {
@@ -49,6 +53,12 @@ func privacyWalk(event any) (out map[string]any, ok bool) {
 		budget -= 8
 		if budget < 0 {
 			return nil, false
+		}
+		if v.Type() == reflect.TypeOf(json.Number("")) {
+			return json.Number(v.String()), true
+		}
+		if v.Type() == reflect.TypeOf(time.Time{}) && v.CanInterface() {
+			return v.Interface().(time.Time).Format(time.RFC3339Nano), true
 		}
 		switch v.Kind() {
 		case reflect.Interface:
@@ -129,7 +139,26 @@ func privacyWalk(event any) (out map[string]any, ok bool) {
 				if strings.Contains(","+opts+",", ",omitempty,") && value.IsZero() {
 					continue
 				}
-				x, good := walk(value, depth+1)
+				var x any
+				var good bool
+				if typ.PkgPath() == "github.com/saidey/decisions-laravel-go/wire" && value.Type() == reflect.TypeOf(json.RawMessage(nil)) {
+					budget -= value.Len()
+					if budget < 0 {
+						return nil, false
+					}
+					var decoded any
+					dec := json.NewDecoder(bytes.NewReader(value.Bytes()))
+					dec.UseNumber()
+					if value.IsNil() {
+						x, good = nil, true
+					} else if !json.Valid(value.Bytes()) || dec.Decode(&decoded) != nil {
+						x, good = redact.Marker, true
+					} else {
+						x, good = walk(reflect.ValueOf(decoded), depth+1)
+					}
+				} else {
+					x, good = walk(value, depth+1)
+				}
 				if !good {
 					return nil, false
 				}
@@ -158,9 +187,9 @@ func privacyWalk(event any) (out map[string]any, ok bool) {
 		case reflect.Bool:
 			return v.Bool(), true
 		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-			return float64(v.Int()), true
+			return v.Int(), true
 		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-			return float64(v.Uint()), true
+			return v.Uint(), true
 		case reflect.Float32, reflect.Float64:
 			f := v.Float()
 			if math.IsNaN(f) || math.IsInf(f, 0) {
@@ -191,7 +220,7 @@ func (c *Client) applyPrivacy(m map[string]any, typ string) {
 		}
 	case wire.TypeCache:
 		if s, ok := m["key"].(string); ok {
-			m["key"] = redact.CacheKey(s, []byte(c.cfg.AppKey), redact.CacheOptions{Store: stringValue(m["store"]), SessionStore: c.cfg.Capture.SessionStore, SessionDriver: c.cfg.Capture.SessionDriver, SessionPrefixes: append(append([]string{}, c.cfg.Capture.SessionPrefixes...), c.cfg.Capture.SessionCookie)})
+			m["key"] = redact.CacheKey(s, []byte(c.cfg.AppKey))
 		}
 	case wire.TypeHTTP:
 		if s, ok := m["url"].(string); ok {
@@ -251,5 +280,3 @@ func payloadExcluded(path string, patterns []string) bool {
 	}
 	return false
 }
-
-func stringValue(v any) string { s, _ := v.(string); return s }

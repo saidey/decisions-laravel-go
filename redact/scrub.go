@@ -25,7 +25,6 @@ var (
 	pathRiskRE       = regexp.MustCompile(`(?i)[a-z0-9_-]{24,}|bot[0-9]+:[^/]+`)
 	sensitiveRE      = regexp.MustCompile(`(?i)password|passwd|secret|token|key|credential|auth|signature|session|cookie|jwt|expires|sig|code|state|otp|pin|nonce`)
 	querySensitiveRE = regexp.MustCompile(`password|passwd|secret|token|key|credential|auth|signature|session|cookie|jwt`)
-	sessionRE        = regexp.MustCompile(`(?i)^[a-z0-9]{40}$`)
 	dateRE           = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
 )
 
@@ -163,53 +162,15 @@ func URL(raw string, outgoing bool) string {
 	return result
 }
 
-// CacheOptions describes session stores and prefixes.
-type CacheOptions struct {
-	// SessionPrefixes identifies additional session key prefixes.
-	SessionPrefixes []string
-	// Store is the cache store being inspected.
-	Store string
-	// SessionStore is the configured session cache store.
-	SessionStore string
-	// SessionDriver is the configured session driver.
-	SessionDriver string
-}
-
-// CacheKey protects keys with a keyed, truncated digest. Plaintext cache-key capture is intentionally not offered in v1.
-func CacheKey(key string, appKey []byte, options ...CacheOptions) string {
-	session := sessionRE.MatchString(key) || strings.HasPrefix(strings.ToLower(key), "session:")
-	for _, option := range options {
-		store := option.SessionStore
-		if store == "" {
-			switch option.SessionDriver {
-			case "apc", "memcached", "redis", "dynamodb":
-				store = option.SessionDriver
-			}
-		}
-		session = session || (store != "" && option.Store == store)
-		for _, prefix := range option.SessionPrefixes {
-			session = session || (prefix != "" && strings.HasPrefix(key, prefix))
-		}
-	}
+// CacheKey protects keys with a keyed, truncated digest.
+// Cache keys are fully opaque in v1; this intentionally differs from the PHP client, which keeps a prefix.
+func CacheKey(key string, appKey []byte) string {
 	if len(appKey) == 0 {
 		return Marker
 	}
-	prefix := ""
-	if !session {
-		if i := strings.IndexByte(key, ':'); i >= 0 {
-			prefix = key[:i]
-			if (Scrub{}).Scrub(prefix) != prefix {
-				prefix = ""
-			}
-		}
-	}
 	h := hmac.New(sha256.New, appKey)
 	_, _ = h.Write([]byte(key))
-	digest := fmt.Sprintf("%x", h.Sum(nil))[:12]
-	if prefix != "" {
-		return prefix + ":" + digest
-	}
-	return digest
+	return fmt.Sprintf("%x", h.Sum(nil))[:12]
 }
 
 // Error removes sensitive exception text, including stringified query exceptions.

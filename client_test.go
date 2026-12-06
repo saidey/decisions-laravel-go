@@ -301,7 +301,6 @@ func TestQueryMaskRecording(t *testing.T) {
 
 func TestWireQueryAndSessionPrefix(t *testing.T) {
 	cfg := testConfig()
-	cfg.Capture.SessionPrefixes = []string{"custom:"}
 	cfg.Capture.Bindings = true
 	cfg.Capture.BindingStrings = "mask"
 	f := transport.NewFake()
@@ -424,7 +423,6 @@ func TestSecurityReviewPrivacy(t *testing.T) {
 		t.Run(fmt.Sprint(capture), func(t *testing.T) {
 			cfg := testConfig()
 			cfg.Capture.Payloads = true
-			cfg.Capture.SessionStore = "redis"
 			cfg.AppKey = "synthetic"
 			cfg.Security.Capture = capture
 			f := transport.NewFake()
@@ -435,7 +433,7 @@ func TestSecurityReviewPrivacy(t *testing.T) {
 			for _, typ := range []string{"request", "unknown"} {
 				c.Record(context.Background(), map[string]any{"t": typ, "ip": "192.0.2.1", "ua": "synthetic-agent", "payload": map[string]any{"new_password": "abc", "CLIENT_SECRET": 123, "card_number": 12, "nested": []any{map[string]any{"recovery_code": "xyz", "national_id": "abc"}}, "bytes": []byte("password=abc"), "secret_bytes": []byte("abc")}})
 			}
-			c.Record(context.Background(), map[string]any{"t": "cache", "key": "short-id", "store": "redis"})
+			c.Record(context.Background(), map[string]any{"t": "cache", "key": "short-id:metadata", "store": "redis"})
 			c.Record(context.Background(), map[string]any{"t": "security", "ip": "192.0.2.1", "ua": "synthetic-agent"})
 			if err := c.Close(context.Background()); err != nil {
 				t.Fatal(err)
@@ -466,7 +464,8 @@ func TestSecurityReviewPrivacy(t *testing.T) {
 			var cache, security map[string]any
 			json.Unmarshal(records[2], &cache)
 			json.Unmarshal(records[3], &security)
-			if cache["key"] == "short-id" {
+			key, ok := cache["key"].(string)
+			if !ok || len(key) != 12 || strings.Trim(key, "0123456789abcdef") != "" {
 				t.Fatal(cache)
 			}
 			if (security["ip"] != nil) != capture || (security["ua"] != nil) != capture {
@@ -554,7 +553,7 @@ func FuzzPrivacyWalk(f *testing.F) {
 		const secret = "syntheticSecretExample"
 		var value any = privacyBlob(secret)
 		for _, b := range data {
-			switch b % 6 {
+			switch b % 7 {
 			case 0:
 				value = []any{value, []byte(secret)}
 			case 1:
@@ -567,6 +566,8 @@ func FuzzPrivacyWalk(f *testing.F) {
 				value = map[string]fmt.Stringer{"data": privacyBlob(secret)}
 			case 5:
 				value = privacyContainer{Data: privacyBlob(secret)}
+			case 6:
+				value = json.RawMessage(`{"password":"syntheticSecretExample"}`)
 			}
 		}
 		start := time.Now()
@@ -586,4 +587,69 @@ func FuzzPrivacyWalk(f *testing.F) {
 			t.Fatal("secret leaked")
 		}
 	})
+}
+
+func TestWireRawMessagePrivacyAndFidelity(t *testing.T) {
+	cfg := testConfig()
+	cfg.Capture.Payloads = true
+	cfg.Security.Capture = true
+	f := transport.NewFake()
+	c, err := New(cfg, WithTransport(f))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Record(context.Background(), wire.Request{Event: wire.Event{T: wire.TypeRequest}, Payload: json.RawMessage(`{"password":"syntheticSecretExample","note":"password=syntheticSecretExample","count":12345678901234567890}`), IP: json.RawMessage(`"192.0.2.1"`), UA: json.RawMessage(`"synthetic-agent"`)})
+	c.Record(context.Background(), wire.Security{Event: wire.Event{T: wire.TypeSecurity}, IP: nil, UA: json.RawMessage(`null`), App: &wire.SecurityApp{Debug: json.RawMessage(`false`), Env: json.RawMessage(`"test"`)}})
+	if err := c.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	records := f.Batches()[0].Records
+	if len(records) != 2 {
+		t.Fatalf("records: %d", len(records))
+	}
+	var request map[string]any
+	dec := json.NewDecoder(strings.NewReader(string(records[0])))
+	dec.UseNumber()
+	if err := dec.Decode(&request); err != nil {
+		t.Fatal(err)
+	}
+	payload := request["payload"].(map[string]any)
+	if payload["password"] != redact.Marker || payload["note"] != redact.Marker || payload["count"] != json.Number("12345678901234567890") || request["ip"] != "192.0.2.1" || request["ua"] != "synthetic-agent" {
+		t.Fatalf("request: %#v", request)
+	}
+	if strings.Contains(string(records[0]), "syntheticSecretExample") || strings.Contains(string(records[0]), base64.StdEncoding.EncodeToString([]byte("syntheticSecretExample"))) {
+		t.Fatal("secret leaked")
+	}
+	var security map[string]any
+	if err := json.Unmarshal(records[1], &security); err != nil {
+		t.Fatal(err)
+	}
+	if security["ip"] != nil || security["ua"] != nil || security["app"].(map[string]any)["debug"] != false {
+		t.Fatalf("security: %#v", security)
+	}
+}
+
+func TestPrivacyPrimitiveFidelity(t *testing.T) {
+	stamp := time.Date(2026, 12, 6, 1, 2, 3, 123456789, time.UTC)
+	input := map[string]any{"t": "log", "signed": int64(9223372036854775807), "unsigned": uint64(18446744073709551615), "number": json.Number("12345678901234567890"), "time": stamp}
+	f := transport.NewFake()
+	c, err := New(testConfig(), WithTransport(f))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Record(context.Background(), input)
+	if err := c.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	dec := json.NewDecoder(strings.NewReader(string(f.Batches()[0].Records[0])))
+	dec.UseNumber()
+	if err := dec.Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	for k, want := range map[string]any{"signed": json.Number("9223372036854775807"), "unsigned": json.Number("18446744073709551615"), "number": json.Number("12345678901234567890"), "time": stamp.Format(time.RFC3339Nano)} {
+		if got[k] != want {
+			t.Errorf("%s: got %v want %v", k, got[k], want)
+		}
+	}
 }

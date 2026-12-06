@@ -63,14 +63,6 @@ type SecurityConfig struct {
 
 // CaptureConfig controls optional capture of potentially sensitive data.
 type CaptureConfig struct {
-	// SessionStore identifies the session cache store.
-	SessionStore string
-	// SessionDriver identifies the session driver.
-	SessionDriver string
-	// SessionCookie identifies the session cookie prefix.
-	SessionCookie string
-	// SessionPrefixes identifies application-specific session cache keys.
-	SessionPrefixes []string
 	// Payloads enables request payload capture.
 	Payloads bool
 	// PayloadExcept lists paths excluded from payload capture.
