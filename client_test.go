@@ -95,7 +95,7 @@ func TestSamplingAndIgnore(t *testing.T) {
 	if !c.IgnorePath("/health/live") {
 		t.Fatal("path")
 	}
-	c.Record(WithIgnoredTrace(ctx), map[string]any{"t": "one"})
+	c.Record(c.WithPath(ctx, "/health/live"), map[string]any{"t": "one"})
 	c.Close(ctx)
 	counts := map[string]int{}
 	for _, b := range f.Batches() {
