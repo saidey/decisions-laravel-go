@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 )
 
+// Marker replaces sensitive values.
 const Marker = "[REDACTED]"
 
 // Scrubber handles value-shaped sensitive data. Field redaction always runs independently.

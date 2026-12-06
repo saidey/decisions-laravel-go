@@ -212,3 +212,85 @@ func TestRecordCountBoundary(t *testing.T) {
 		t.Fatal(count)
 	}
 }
+
+type slowMarshaler struct{}
+
+func (slowMarshaler) MarshalJSON() ([]byte, error) {
+	time.Sleep(5 * time.Second)
+	return []byte(`null`), nil
+}
+
+func TestPrivacyRecording(t *testing.T) {
+	cfg := testConfig()
+	cfg.Capture.Payloads = true
+	cfg.Capture.PayloadExcept = []string{"account.secret", "items.*.private"}
+	f := transport.NewFake()
+	c, err := New(cfg, WithTransport(f))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := strings.Join([]string{"password", "=", "samplevalue"}, "")
+	email := strings.Join([]string{"person", "example.invalid"}, "@")
+	events := []map[string]any{
+		{"t": "log", "message": secret + " " + email, "context": map[string]any{"nested": email}},
+		{"t": "cache", "key": "session:abc"}, {"t": "http", "url": "https://example.invalid/path?q=visible"},
+		{"t": "query", "sql": "select * from x where name = ?", "bindings": []any{"visible"}},
+		{"t": "request", "payload": map[string]any{"account": map[string]any{"secret": "visible"}, "items": []any{map[string]any{"private": "visible"}}}},
+		{"t": "exception", "message": "SQLSTATE[123] visible"},
+	}
+	for _, event := range events {
+		c.Record(context.Background(), event)
+	}
+	if err := c.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	records := f.Batches()[0].Records
+	if len(records) != len(events) {
+		t.Fatalf("got %d", len(records))
+	}
+	if strings.Contains(string(records[0]), "samplevalue") || strings.Contains(string(records[0]), email) {
+		t.Fatal(string(records[0]))
+	}
+	if !strings.Contains(string(records[1]), "[REDACTED]") || strings.Contains(string(records[2]), "visible") || strings.Contains(string(records[3]), "bindings") || strings.Contains(string(records[4]), "visible") || strings.Contains(string(records[5]), "visible") {
+		t.Fatalf("privacy failure: %s", records)
+	}
+}
+func TestBoundedRecordInput(t *testing.T) {
+	f := transport.NewFake()
+	c, _ := New(testConfig(), WithTransport(f))
+	start := time.Now()
+	c.Record(context.Background(), map[string]any{"t": "log", "message": strings.Repeat("x", 50<<20)})
+	c.Record(context.Background(), map[string]any{"t": "log", "context": slowMarshaler{}})
+	if time.Since(start) > time.Second || c.Dropped() != 2 {
+		t.Fatalf("elapsed %v dropped %d", time.Since(start), c.Dropped())
+	}
+	c.Close(context.Background())
+}
+func TestClientCredentialFormatting(t *testing.T) {
+	cfg := testConfig()
+	cfg.Token = strings.Join([]string{"token", wire.NewTraceID()}, "-")
+	cfg.AppKey = strings.Join([]string{"key", wire.NewTraceID()}, "-")
+	c, _ := New(cfg, WithTransport(transport.NewFake()))
+	defer c.Close(context.Background())
+	for _, v := range []any{c, struct{ Client *Client }{c}} {
+		for _, format := range []string{"%v", "%+v", "%#v", "%s"} {
+			s := fmt.Sprintf(format, v)
+			if strings.Contains(s, cfg.Token) || strings.Contains(s, cfg.AppKey) {
+				t.Fatal(s)
+			}
+		}
+	}
+}
+func TestQueryMaskRecording(t *testing.T) {
+	cfg := testConfig()
+	cfg.Capture.Bindings = true
+	cfg.Capture.BindingStrings = "mask"
+	f := transport.NewFake()
+	c, _ := New(cfg, WithTransport(f))
+	c.Record(context.Background(), map[string]any{"t": "query", "sql": "select * from x where name = ?", "bindings": []any{"visible"}})
+	c.Close(context.Background())
+	b := string(f.Batches()[0].Records[0])
+	if strings.Contains(b, "visible") || !strings.Contains(b, "?") {
+		t.Fatal(b)
+	}
+}

@@ -156,6 +156,7 @@ type Query struct {
 	Timing
 	MS             float64 `json:"ms"`
 	SQL            string  `json:"sql"`
+	Bindings       []any   `json:"bindings,omitempty"`
 	Connection     *string `json:"connection"`
 	ConnectionType string  `json:"connection_type"`
 	File           *string `json:"file"`

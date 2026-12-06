@@ -158,12 +158,13 @@ func URL(raw string, outgoing bool) string {
 	return result
 }
 
-// CacheKey protects session keys and defaults to a keyed, truncated digest.
+// CacheOptions describes session stores and prefixes.
 type CacheOptions struct {
 	SessionPrefixes                    []string
 	Store, SessionStore, SessionDriver string
 }
 
+// CacheKey protects session keys and defaults to a keyed, truncated digest.
 func CacheKey(key string, appKey []byte, capture bool, options ...CacheOptions) string {
 	session := sessionRE.MatchString(key) || strings.HasPrefix(strings.ToLower(key), "session:")
 	for _, option := range options {
@@ -298,6 +299,7 @@ func sqlSkeleton(sql string) string {
 	return string(clean)
 }
 
+// SQLOptions specifies additional sensitive binding fields.
 type SQLOptions struct{ Fields []string }
 
 // SQL drops bindings by default. Modes "mask" and "scrub" enable interpolation.

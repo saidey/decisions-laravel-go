@@ -203,3 +203,41 @@ func TestFake(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestCredentialFormatting(t *testing.T) {
+	h, token := client(t, "http://localhost")
+	for _, v := range []any{h, struct{ Transport *HTTP }{h}} {
+		for _, format := range []string{"%v", "%+v", "%#v", "%s"} {
+			if s := fmt.Sprintf(format, v); strings.Contains(s, token) {
+				t.Fatal(s)
+			}
+		}
+	}
+}
+func TestOversizedResponses(t *testing.T) {
+	for _, compressed := range []bool{false, true} {
+		t.Run(fmt.Sprint(compressed), func(t *testing.T) {
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if compressed {
+					w.Header().Set("Content-Encoding", "gzip")
+					z := gzip.NewWriter(w)
+					defer z.Close()
+					fmt.Fprint(z, strings.Repeat(" ", 1024*1024+1))
+					return
+				}
+				fmt.Fprint(w, strings.Repeat(" ", 1024*1024+1))
+			}))
+			defer s.Close()
+			h, _ := client(t, s.URL)
+			_, err := h.Send(context.Background(), wire.Batch{})
+			var tooLarge *ResponseTooLarge
+			if !errors.As(err, &tooLarge) || tooLarge.Limit != 64*1024 {
+				t.Fatalf("send: %v", err)
+			}
+			_, err = h.FetchSecurity(context.Background())
+			if !errors.As(err, &tooLarge) || tooLarge.Limit != 1024*1024 {
+				t.Fatalf("feed: %v", err)
+			}
+		})
+	}
+}

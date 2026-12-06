@@ -65,6 +65,8 @@ type SecurityConfig struct {
 type CaptureConfig struct {
 	// CacheKeys enables capture of scrubbed cache keys.
 	CacheKeys bool
+	// SessionPrefixes identifies application-specific session cache keys.
+	SessionPrefixes []string
 	// Payloads enables request payload capture.
 	Payloads bool
 	// PayloadExcept lists paths excluded from payload capture.
