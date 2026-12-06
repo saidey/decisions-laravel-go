@@ -222,3 +222,10 @@ func FuzzSQL(f *testing.F) {
 		}
 	})
 }
+
+func TestURLQueryFieldParity(t *testing.T) {
+	got := URL("/path?postcode=123&sign=ok&code[x]=abc&new_password=abc", false)
+	if got != "/path?postcode=123&sign=ok&code[x]=[redacted]&new_password=[redacted]" {
+		t.Fatal(got)
+	}
+}

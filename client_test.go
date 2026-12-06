@@ -230,7 +230,7 @@ func TestPrivacyRecording(t *testing.T) {
 		t.Fatal(err)
 	}
 	secret := strings.Join([]string{"password", "=", "samplevalue"}, "")
-	email := strings.Join([]string{"person", "example.invalid"}, "@")
+	email := strings.Join([]string{"person", "example.test"}, "@")
 	events := []map[string]any{
 		{"t": "log", "message": secret + " " + email, "context": map[string]any{"nested": email}},
 		{"t": "cache", "key": "session:abc"}, {"t": "http", "url": "https://example.invalid/path?q=visible"},
@@ -268,8 +268,10 @@ func TestBoundedRecordInput(t *testing.T) {
 }
 func TestClientCredentialFormatting(t *testing.T) {
 	cfg := testConfig()
-	cfg.Token = strings.Join([]string{"token", wire.NewTraceID()}, "-")
-	cfg.AppKey = strings.Join([]string{"key", wire.NewTraceID()}, "-")
+	id1, _ := wire.NewTraceID()
+	cfg.Token = strings.Join([]string{"token", id1}, "-")
+	id2, _ := wire.NewTraceID()
+	cfg.AppKey = strings.Join([]string{"key", id2}, "-")
 	c, _ := New(cfg, WithTransport(transport.NewFake()))
 	defer c.Close(context.Background())
 	for _, v := range []any{c, struct{ Client *Client }{c}} {
@@ -413,5 +415,86 @@ func TestCyclicRecordInput(t *testing.T) {
 				t.Fatal("Record did not return")
 			}
 		})
+	}
+}
+
+func TestSecurityReviewPrivacy(t *testing.T) {
+	for _, capture := range []bool{false, true} {
+		t.Run(fmt.Sprint(capture), func(t *testing.T) {
+			cfg := testConfig()
+			cfg.Capture.Payloads = true
+			cfg.Capture.CacheKeys = true
+			cfg.Capture.SessionStore = "redis"
+			cfg.AppKey = "synthetic"
+			cfg.Security.Capture = capture
+			f := transport.NewFake()
+			c, err := New(cfg, WithTransport(f))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, typ := range []string{"request", "unknown"} {
+				c.Record(context.Background(), map[string]any{"t": typ, "ip": "192.0.2.1", "ua": "synthetic-agent", "payload": map[string]any{"new_password": "abc", "CLIENT_SECRET": 123, "card_number": 12, "nested": []any{map[string]any{"recovery_code": "xyz", "national_id": "abc"}}, "bytes": []byte("password=abc"), "secret_bytes": []byte("abc")}})
+			}
+			c.Record(context.Background(), map[string]any{"t": "cache", "key": "short-id", "store": "redis"})
+			c.Record(context.Background(), map[string]any{"t": "security", "ip": "192.0.2.1", "ua": "synthetic-agent"})
+			if err := c.Close(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			records := f.Batches()[0].Records
+			if len(records) != 4 {
+				t.Fatalf("records %d", len(records))
+			}
+			for i := 0; i < 2; i++ {
+				var m map[string]any
+				if err := json.Unmarshal(records[i], &m); err != nil {
+					t.Fatal(err)
+				}
+				p := m["payload"].(map[string]any)
+				for _, k := range []string{"new_password", "CLIENT_SECRET", "card_number", "secret_bytes", "bytes"} {
+					if p[k] != "[REDACTED]" {
+						t.Errorf("%s: %v", k, p[k])
+					}
+				}
+				nested := p["nested"].([]any)[0].(map[string]any)
+				if nested["recovery_code"] != "[REDACTED]" || nested["national_id"] != "[REDACTED]" {
+					t.Fatal(nested)
+				}
+				if i == 0 && ((m["ip"] != nil) != capture || (m["ua"] != nil) != capture) {
+					t.Fatal(m)
+				}
+			}
+			var cache, security map[string]any
+			json.Unmarshal(records[2], &cache)
+			json.Unmarshal(records[3], &security)
+			if cache["key"] == "short-id" {
+				t.Fatal(cache)
+			}
+			if (security["ip"] != nil) != capture || (security["ua"] != nil) != capture {
+				t.Fatal(security)
+			}
+		})
+	}
+}
+
+func TestTraceEntropyFailureDropsRecords(t *testing.T) {
+	original := newTraceID
+	defer func() { newTraceID = original }()
+	newTraceID = func() (string, error) { return "", errors.New("entropy failure") }
+	f := transport.NewFake()
+	c, _ := New(testConfig(), WithTransport(f))
+	ctx, id := WithTrace(context.Background())
+	if id != "" {
+		t.Fatal(id)
+	}
+	c.Record(ctx, map[string]any{"t": "request"})
+	ctx, end := WithPhase(context.Background(), "phase")
+	end()
+	c.Record(ctx, map[string]any{"t": "request"})
+	if c.Dropped() != 2 || TraceFrom(ctx) != "" || len(PhasesFrom(ctx)) != 0 {
+		t.Fatal(c.Dropped())
+	}
+	c.Close(context.Background())
+	if len(f.Batches()) != 0 {
+		t.Fatal("exported")
 	}
 }

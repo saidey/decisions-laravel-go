@@ -16,16 +16,17 @@ type Scrub struct {
 }
 
 var (
-	assignmentRE = regexp.MustCompile(`(?i)(?:['"][^'"\r\n]*['"]\s*=>|\$[a-z0-9_]+\s*=)\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')`)
-	pairRE       = regexp.MustCompile(`(?i)['"]?\b[a-z0-9_]*(?:password|secret|token|key|credential)[a-z0-9_]*\b[\s'"]*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;&)]+)`)
-	bearerRE     = regexp.MustCompile(`(?i)\bBearer\s+[a-z0-9._~+/-]+=*|\beyJ[a-z0-9_-]*\.[a-z0-9_-]+\.[a-z0-9_-]+\b`)
-	emailRE      = regexp.MustCompile("(?i)[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+\\.[a-z]{2,}")
-	uuidRE       = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-	shapeRE      = regexp.MustCompile(`(?i)[a-z0-9+/_-]{32,}={0,2}|\b(?:a[0-9]{6}|[a-z][0-9]{7})\b|\+?[0-9](?:[ -]?[0-9]){6,}`)
-	pathRiskRE   = regexp.MustCompile(`(?i)[a-z0-9_-]{24,}|bot[0-9]+:[^/]+`)
-	sensitiveRE  = regexp.MustCompile(`(?i)password|passwd|secret|token|key|credential|auth|signature|session|cookie|jwt|expires|sig|code|state|otp|pin|nonce`)
-	sessionRE    = regexp.MustCompile(`(?i)^[a-z0-9]{40}$`)
-	dateRE       = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
+	assignmentRE     = regexp.MustCompile(`(?i)(?:['"][^'"\r\n]*['"]\s*=>|\$[a-z0-9_]+\s*=)\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')`)
+	pairRE           = regexp.MustCompile(`(?i)['"]?\b[a-z0-9_]*(?:password|secret|token|key|credential)[a-z0-9_]*\b[\s'"]*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;&)]+)`)
+	bearerRE         = regexp.MustCompile(`(?i)\bBearer\s+[a-z0-9._~+/-]+=*|\beyJ[a-z0-9_-]*\.[a-z0-9_-]+\.[a-z0-9_-]+\b`)
+	emailRE          = regexp.MustCompile("(?i)[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+\\.[a-z]{2,}")
+	uuidRE           = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	shapeRE          = regexp.MustCompile(`(?i)[a-z0-9+/_-]{32,}={0,2}|\b(?:a[0-9]{6}|[a-z][0-9]{7})\b|\+?[0-9](?:[ -]?[0-9]){6,}`)
+	pathRiskRE       = regexp.MustCompile(`(?i)[a-z0-9_-]{24,}|bot[0-9]+:[^/]+`)
+	sensitiveRE      = regexp.MustCompile(`(?i)password|passwd|secret|token|key|credential|auth|signature|session|cookie|jwt|expires|sig|code|state|otp|pin|nonce`)
+	querySensitiveRE = regexp.MustCompile(`password|passwd|secret|token|key|credential|auth|signature|session|cookie|jwt`)
+	sessionRE        = regexp.MustCompile(`(?i)^[a-z0-9]{40}$`)
+	dateRE           = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
 )
 
 // Scrub masks sensitive values in s.
@@ -151,7 +152,9 @@ func URL(raw string, outgoing bool) string {
 			}
 			name := decode(kv[0], true)
 			value := decode(kv[1], true)
-			if outgoing || sensitiveRE.MatchString(name) || (!uuidRE.MatchString(value) && (pathRiskRE.MatchString(value) || (Scrub{}).Scrub(value) != value)) {
+			baseName, _, _ := strings.Cut(strings.ToLower(name), "[")
+			queryFields := map[string]bool{"password": true, "password_confirmation": true, "_token": true, "token": true, "secret": true, "api_key": true, "expires": true, "sig": true, "code": true, "state": true, "otp": true, "pin": true, "nonce": true}
+			if outgoing || queryFields[baseName] || querySensitiveRE.MatchString(strings.ToLower(name)) || (!uuidRE.MatchString(value) && (pathRiskRE.MatchString(value) || (Scrub{}).Scrub(value) != value)) {
 				params[i] = kv[0] + "=[redacted]"
 			}
 		}

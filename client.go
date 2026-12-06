@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -105,6 +106,10 @@ func (c *Client) Record(ctx context.Context, event any) {
 		return
 	}
 	c.mu.Unlock()
+	if failed, _ := ctx.Value(traceFailureKey).(bool); failed {
+		c.dropped.Add(1)
+		return
+	}
 	if ignoredTrace(ctx) {
 		return
 	}
@@ -112,7 +117,7 @@ func (c *Client) Record(ctx context.Context, event any) {
 		c.dropped.Add(1)
 		return
 	}
-	raw, err := json.Marshal(event)
+	raw, err := json.Marshal(opaqueBytes(reflect.ValueOf(event)).Interface())
 	if err != nil {
 		c.dropped.Add(1)
 		return

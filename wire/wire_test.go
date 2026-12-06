@@ -3,6 +3,7 @@ package wire
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -96,7 +97,10 @@ func TestTraceID(t *testing.T) {
 	traceState.Unlock()
 	last := ""
 	for i := 0; i < 1000; i++ {
-		id := NewTraceID()
+		id, err := NewTraceID()
+		if err != nil {
+			t.Fatal(err)
+		}
 		if len(id) != 36 || id[14] != '7' || !strings.ContainsRune("89ab", rune(id[19])) || (last != "" && id <= last) {
 			t.Fatalf("invalid or unordered ID: %q after %q", id, last)
 		}
@@ -112,3 +116,28 @@ func TestTraceID(t *testing.T) {
 		last = id
 	}
 }
+
+func TestTraceEntropyFailurePreservesState(t *testing.T) {
+	traceState.Lock()
+	oldMS, oldRandom, oldReader := traceState.ms, traceState.random, traceRandom
+	traceState.ms = 0
+	traceRandom = errorReader{}
+	traceState.Unlock()
+	defer func() {
+		traceState.Lock()
+		traceState.ms, traceState.random, traceRandom = oldMS, oldRandom, oldReader
+		traceState.Unlock()
+	}()
+	if id, err := NewTraceID(); err == nil || id != "" {
+		t.Fatalf("id %q error %v", id, err)
+	}
+	traceState.Lock()
+	defer traceState.Unlock()
+	if traceState.ms != 0 || traceState.random != oldRandom {
+		t.Fatal("state changed")
+	}
+}
+
+type errorReader struct{}
+
+func (errorReader) Read([]byte) (int, error) { return 0, errors.New("entropy failure") }

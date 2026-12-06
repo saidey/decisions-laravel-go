@@ -19,7 +19,11 @@ import (
 
 func client(t *testing.T, url string, opts ...Option) (*HTTP, string) {
 	t.Helper()
-	token := strings.Join([]string{"synthetic", wire.NewTraceID()}, "-")
+	id, err := wire.NewTraceID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := strings.Join([]string{"synthetic", id}, "-")
 	h, err := NewHTTP(url, token, opts...)
 	if err != nil {
 		t.Fatal(err)
@@ -132,7 +136,10 @@ func TestTimeout(t *testing.T) {
 }
 func TestSecurity(t *testing.T) {
 	var hits atomic.Int32
-	id := wire.NewTraceID()
+	id, err := wire.NewTraceID()
+	if err != nil {
+		t.Fatal(err)
+	}
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
 		if r.Method == "GET" {
